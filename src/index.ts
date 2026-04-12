@@ -2,8 +2,6 @@
 declare const lapDataPerRace: Record<string, Record<string, number[]>>;
 declare const racesData: Record<string, { raceId: string; year: string; name: string; }>;
 declare const driversData: Record<string, { driverId: string; forename: string; surname: string; }>;
-
-// Chart.js imported globally via CDN
 declare const Chart: any;
 
 function getMedian(values: number[]): number {
@@ -13,59 +11,166 @@ function getMedian(values: number[]): number {
     return sorted[mid];
 }
 
-function processAndRenderGraph() {
-    // 1. Filter out races before 1996 and sort chronologically
-    const sortedRaces = Object.values(racesData)
+// ------------------------------------------------------------------------------------------------
+// Force Directed Simulation Globals
+// ------------------------------------------------------------------------------------------------
+interface SimNode {
+    Y: number;
+    teammates: { tmId: string, ratio: number }[]; // ratio = driver time / teammate time
+    prevRaceIndex: number | null;
+    nextRaceIndex: number | null;
+}
+
+let driverNodes: Record<string, Record<number, SimNode>> = {};
+let sortedRaces: any[] = [];
+let raceIndexMap: Record<string, number> = {};
+let raceLabels: string[] = [];
+let chartInstance: any = null;
+
+// The anchor driver
+const ALONSO_ID = "4";
+const ALONSO_FIXED_RACE_ID = "89"; // 2005 Chinese GP
+
+function initDataStructures() {
+    // 1. Filter and Sort Races
+    sortedRaces = Object.values(racesData)
         .filter(r => parseInt(r.year, 10) >= 1996)
         .sort((a, b) => {
             if (a.year !== b.year) return parseInt(a.year, 10) - parseInt(b.year, 10);
             return parseInt(a.raceId, 10) - parseInt(b.raceId, 10);
         });
 
-    const raceIndexMap: Record<string, number> = {};
     sortedRaces.forEach((race, i) => raceIndexMap[race.raceId] = i);
-    const raceLabels = sortedRaces.map(r => `${r.year} ${r.name}`);
+    raceLabels = sortedRaces.map(r => `${r.year} ${r.name}`);
 
-    // 2. Compute performance 1D array per driver across races
-    const performances: Record<string, (number | null)[]> = {};
-
+    // 2. Parse nodes and lap ratios
     for (const [raceId, pairings] of Object.entries(lapDataPerRace)) {
         const raceIndex = raceIndexMap[raceId];
         if (raceIndex === undefined) continue;
 
-        const driverRatiosForRace: Record<string, number[]> = {};
+        const driverRatiosForRace: Record<string, {tmId: string, ratio: number}[]> = {};
 
         for (const [pairingStr, ratios] of Object.entries(pairings)) {
             if (ratios.length === 0) continue;
-            const medianForPair = getMedian(ratios); // This is A/B
-            
+            const medianForPair = getMedian(ratios); 
             const [driverA, driverB] = pairingStr.split('_');
 
-            // relative diff for A is A/B
             if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
-            driverRatiosForRace[driverA].push(medianForPair);
+            driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
 
-            // relative diff for B is B/A which is 1 / (A/B)
             if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
-            driverRatiosForRace[driverB].push(1 / medianForPair);
+            driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
         }
 
-        // Aggregate 
-        for (const [driverId, ratios] of Object.entries(driverRatiosForRace)) {
-            if (!performances[driverId]) {
-                performances[driverId] = new Array(sortedRaces.length).fill(null);
-            }
-            performances[driverId][raceIndex] = getMedian(ratios);
+        // Populate driverNodes
+        for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
+            if (!driverNodes[driverId]) driverNodes[driverId] = {};
+            driverNodes[driverId][raceIndex] = {
+                Y: 1.0,
+                teammates: tmRatios,
+                prevRaceIndex: null,
+                nextRaceIndex: null
+            };
         }
     }
 
-    // 3. Build Datasets
+    // 3. Post-process chronologically to link next and prev races pointers per driver
+    for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
+        const racedIndices = Object.keys(nodesByRace).map(Number).sort((a, b) => a - b);
+        for (let i = 0; i < racedIndices.length; i++) {
+            const idx = racedIndices[i];
+            const node = nodesByRace[idx];
+            if (i > 0) node.prevRaceIndex = racedIndices[i - 1];
+            if (i < racedIndices.length - 1) node.nextRaceIndex = racedIndices[i + 1];
+        }
+    }
+}
+
+function runSimulation() {
+    const wTm = parseFloat((document.getElementById('coeff-tm') as HTMLInputElement).value);
+    const wPrev = parseFloat((document.getElementById('coeff-prev') as HTMLInputElement).value);
+    const wNext = parseFloat((document.getElementById('coeff-next') as HTMLInputElement).value);
+
+    // Reset Y to default 1.0 starting condition
+    for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
+        for (const node of Object.values(nodesByRace)) {
+            node.Y = 1.0;
+        }
+    }
+
+    const fixedRaceIndex = raceIndexMap[ALONSO_FIXED_RACE_ID];
+    const ITERATIONS = 300;
+    
+    for (let it = 0; it < ITERATIONS; it++) {
+        // Gauss-Seidel in-place relaxation
+        for (const driverId of Object.keys(driverNodes)) {
+            const nodesByRace = driverNodes[driverId];
+            for (const rIdxStr of Object.keys(nodesByRace)) {
+                const rIdx = parseInt(rIdxStr, 10);
+                
+                if (driverId === ALONSO_ID && rIdx === fixedRaceIndex) {
+                    nodesByRace[rIdx].Y = 1.0; // Anchor constraint
+                    continue; 
+                }
+
+                const node = nodesByRace[rIdx];
+                let weightSum = 0;
+                let valueSum = 0;
+
+                // 1. Teammate Force
+                if (node.teammates.length > 0 && wTm > 0) {
+                    let tmAnchorSum = 0;
+                    for (const tm of node.teammates) {
+                        const tmNode = driverNodes[tm.tmId]?.[rIdx];
+                        if (tmNode) {
+                            tmAnchorSum += tmNode.Y * tm.ratio;
+                        }
+                    }
+                    const avgTmAnchor = tmAnchorSum / node.teammates.length;
+                    weightSum += wTm;
+                    valueSum += wTm * avgTmAnchor;
+                }
+
+                // 2. Preceding Race Force
+                if (node.prevRaceIndex !== null && wPrev > 0) {
+                    const prevNode = nodesByRace[node.prevRaceIndex];
+                    weightSum += wPrev;
+                    valueSum += wPrev * prevNode.Y;
+                }
+
+                // 3. Proceeding Race Force
+                if (node.nextRaceIndex !== null && wNext > 0) {
+                    const nextNode = nodesByRace[node.nextRaceIndex];
+                    weightSum += wNext;
+                    valueSum += wNext * nextNode.Y;
+                }
+
+                if (weightSum > 0) {
+                    node.Y = valueSum / weightSum;
+                }
+            }
+        }
+    }
+
+    updateChart();
+}
+
+
+function updateChart() {
+    const performances: Record<string, (number | null)[]> = {};
+
+    for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
+        performances[driverId] = new Array(sortedRaces.length).fill(null);
+        for (const [rIdxStr, node] of Object.entries(nodesByRace)) {
+            performances[driverId][parseInt(rIdxStr, 10)] = node.Y;
+        }
+    }
+
     const datasets = [];
     for (const [driverId, dataPoints] of Object.entries(performances)) {
         const dInfo = driversData[driverId];
         const driverName = dInfo ? `${dInfo.forename} ${dInfo.surname}` : `Driver ${driverId}`;
         
-        // Pseudo-random bright colors
         const numId = parseInt(driverId, 10);
         const h = (numId * 137.5) % 360;
         const color = `hsl(${h}, 70%, 65%)`;
@@ -78,59 +183,78 @@ function processAndRenderGraph() {
             borderWidth: 2,
             pointRadius: 2,
             tension: 0.1,
-            spanGaps: false // Do not bridge races they didn't compete in
+            spanGaps: false 
         });
     }
 
-    // 4. Render Chart.js
-    const canvas = document.getElementById('driver-chart') as HTMLCanvasElement;
-    if (!canvas) return;
-
-    // Remove empty labels dynamically for padding purposes, wait actually keeping them makes the chronological gaps honest!
-    new Chart(canvas, {
-        type: 'line',
-        data: {
-            labels: raceLabels,
-            datasets: datasets
-        },
-        options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            plugins: {
-                legend: {
-                    position: 'top',
-                    labels: { color: '#f8fafc', boxWidth: 12 }
-                },
-                tooltip: {
-                    mode: 'nearest',
-                    intersect: false,
-                    backgroundColor: 'rgba(15, 23, 42, 0.9)',
-                    titleColor: '#fff',
-                    bodyColor: '#fff'
-                }
+    if (!chartInstance) {
+        const canvas = document.getElementById('driver-chart') as HTMLCanvasElement;
+        chartInstance = new Chart(canvas, {
+            type: 'line',
+            data: {
+                labels: raceLabels,
+                datasets: datasets
             },
-            scales: {
-                x: {
-                    ticks: { color: '#94a3b8', maxRotation: 45, minRotation: 45 },
-                    grid: { color: 'rgba(255,255,255,0.05)' }
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                animation: { duration: 500 }, 
+                plugins: {
+                    legend: { position: 'top', labels: { color: '#f8fafc', boxWidth: 12 } },
+                    tooltip: { mode: 'nearest', intersect: false, backgroundColor: 'rgba(15, 23, 42, 0.9)', titleColor: '#fff', bodyColor: '#fff' }
                 },
-                y: {
-                    title: {
-                        display: true,
-                        text: 'Median Lap Ratio vs Teammate (Higher is Faster)',
-                        color: '#94a3b8'
-                    },
-                    ticks: { color: '#94a3b8' },
-                    grid: { color: 'rgba(255,255,255,0.05)' },
-                    reverse: true // Values < 1 mean faster time. Reverse plots it higher up visually
+                scales: {
+                    x: { ticks: { color: '#94a3b8', maxRotation: 45, minRotation: 45 }, grid: { color: 'rgba(255,255,255,0.05)' } },
+                    y: {
+                        title: { display: true, text: 'Computed Rel. Performance (Lower Y = Better time, Reversed higher)', color: '#94a3b8' },
+                        ticks: { color: '#94a3b8' },
+                        grid: { color: 'rgba(255,255,255,0.05)' },
+                        reverse: true 
+                    }
                 }
             }
-        }
+        });
+    } else {
+        chartInstance.data.datasets = datasets;
+        chartInstance.update();
+    }
+}
+
+function setupUI() {
+    const wTmIn = document.getElementById('coeff-tm') as HTMLInputElement;
+    const wPrevIn = document.getElementById('coeff-prev') as HTMLInputElement;
+    const wNextIn = document.getElementById('coeff-next') as HTMLInputElement;
+
+    const lblTm = document.getElementById('label-coeff-tm');
+    const lblPrev = document.getElementById('label-coeff-prev');
+    const lblNext = document.getElementById('label-coeff-next');
+
+    // Debounce listener to not freeze UI while sliding
+    let timer: any;
+    const updateLabelsAndRun = () => {
+        if(lblTm) lblTm.textContent = parseFloat(wTmIn.value).toFixed(1);
+        if(lblPrev) lblPrev.textContent = parseFloat(wPrevIn.value).toFixed(1);
+        if(lblNext) lblNext.textContent = parseFloat(wNextIn.value).toFixed(1);
+        
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+            runSimulation();
+        }, 150);
+    };
+
+    wTmIn?.addEventListener('input', updateLabelsAndRun);
+    wPrevIn?.addEventListener('input', updateLabelsAndRun);
+    wNextIn?.addEventListener('input', updateLabelsAndRun);
+
+    document.getElementById('run-simulation')?.addEventListener('click', () => {
+        clearTimeout(timer);
+        runSimulation();
     });
 }
 
-
-// --- Original Raikkonen / Montoya Feature ---
+// ------------------------------------------------------------------------------------------------
+// Standard Data Plot Table 
+// ------------------------------------------------------------------------------------------------
 const TARGET_PAIRING = "31_8";
 
 function renderRaikkonenMontoyaTable() {
@@ -139,7 +263,6 @@ function renderRaikkonenMontoyaTable() {
 
     grid.innerHTML = ''; 
 
-    // Create table elements
     const tableContainer = document.createElement('div');
     tableContainer.style.width = '100%';
     tableContainer.style.overflowX = 'auto';
@@ -150,7 +273,6 @@ function renderRaikkonenMontoyaTable() {
     table.style.textAlign = 'left';
     table.style.marginTop = '2rem';
 
-    // Header
     table.innerHTML = `
         <thead>
             <tr style="border-bottom: 2px solid rgba(255,255,255,0.2);">
@@ -204,10 +326,10 @@ function renderRaikkonenMontoyaTable() {
         
         if (record.median < 1) {
             diffText = `Räikkönen was ${((1 - record.median) * 100).toFixed(3)}% faster`;
-            color = "#4ade80"; // Tailwind green-400
+            color = "#4ade80"; 
         } else {
             diffText = `Räikkönen was ${((record.median - 1) * 100).toFixed(3)}% slower`;
-            color = "#f87171"; // Tailwind red-400
+            color = "#f87171"; 
         }
 
         tr.innerHTML = `
@@ -218,11 +340,13 @@ function renderRaikkonenMontoyaTable() {
     });
 }
 
-// Run when DOM is loaded
 document.addEventListener('DOMContentLoaded', () => {
-    // Process and plot the chart
-    processAndRenderGraph();
+    initDataStructures();
+    setupUI();
+    
+    // Initial run
+    runSimulation();
 
-    // Render original table underneath
+    // Secondary table logic
     renderRaikkonenMontoyaTable();
 });

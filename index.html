@@ -17,6 +17,28 @@
         </header>
 
         <main>
+            <!-- Simulation Controls -->
+            <div style="background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 1.5rem; display: flex; gap: 2rem; align-items: center; justify-content: center; flex-wrap: wrap;">
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <label for="coeff-tm" style="color: #60a5fa; font-weight: 600;">Teammate Weight</label>
+                    <input type="range" id="coeff-tm" min="0" max="5" step="0.1" value="1.0" style="width: 150px;">
+                    <span id="label-coeff-tm" style="font-size: 0.9rem;">1.0</span>
+                </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <label for="coeff-prev" style="color: #60a5fa; font-weight: 600;">Past Race Weight</label>
+                    <input type="range" id="coeff-prev" min="0" max="5" step="0.1" value="1.0" style="width: 150px;">
+                    <span id="label-coeff-prev" style="font-size: 0.9rem;">1.0</span>
+                </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <label for="coeff-next" style="color: #60a5fa; font-weight: 600;">Future Race Weight</label>
+                    <input type="range" id="coeff-next" min="0" max="5" step="0.1" value="1.0" style="width: 150px;">
+                    <span id="label-coeff-next" style="font-size: 0.9rem;">1.0</span>
+                </div>
+                <div>
+                    <button id="run-simulation" style="background: #3b82f6; color: white; border: none; padding: 0.5rem 1rem; border-radius: 8px; font-weight: 600; cursor: pointer;">Run Simulation</button>
+                </div>
+            </div>
+
             <!-- Wide Chart.js Container -->
             <div style="width: 100%; overflow-x: auto; background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 2rem;">
                 <div style="width: 6000px; height: 600px;">
