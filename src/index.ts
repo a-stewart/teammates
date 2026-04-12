@@ -104,7 +104,7 @@ function initDataStructures() {
 
     const connectedToAlonso = new Set<string>();
     connectedToAlonso.add(ALONSO_ID);
-    
+
     if (driverNodes[ALONSO_ID]) {
         const queue = [ALONSO_ID];
         while (queue.length > 0) {
@@ -195,8 +195,6 @@ function runSimulationTick() {
             }
         }
     }
-
-    updateChart();
 }
 
 
@@ -303,14 +301,14 @@ function updateChart() {
                             }
                         }
                     },
-                    tooltip: { 
+                    tooltip: {
                         mode: 'nearest', intersect: false, backgroundColor: 'rgba(15, 23, 42, 0.9)', titleColor: '#fff', bodyColor: '#fff',
                         callbacks: {
-                            label: function(context: any) {
+                            label: function (context: any) {
                                 let val = context.parsed.y;
                                 return context.dataset.label + ': ' + (val > 0 ? '+' : '') + val.toFixed(2) + '%';
                             },
-                            afterLabel: function(context: any) {
+                            afterLabel: function (context: any) {
                                 const dId = context.dataset.driverId;
                                 const rIdx = context.dataIndex;
                                 const node = driverNodes[dId]?.[rIdx];
@@ -319,7 +317,7 @@ function updateChart() {
                                         const tmInfo = driversData[tm.tmId];
                                         const tmName = tmInfo ? `${tmInfo.forename} ${tmInfo.surname}` : `Driver ${tm.tmId}`;
                                         const diff = 100 * (1 - tm.ratio);
-                                        
+
                                         const tmNode = driverNodes[tm.tmId]?.[rIdx];
                                         let tmScoreStr = "";
                                         if (tmNode) {
@@ -339,7 +337,7 @@ function updateChart() {
                     x: { ticks: { color: '#94a3b8', maxRotation: 45, minRotation: 45 }, grid: { color: 'rgba(255,255,255,0.05)' } },
                     y: {
                         title: { display: true, text: 'Computed Rel. Performance (%)', color: '#94a3b8' },
-                        ticks: { color: '#94a3b8', callback: function(value: any) { return value + '%'; } },
+                        ticks: { color: '#94a3b8', callback: function (value: any) { return value + '%'; } },
                         grid: { color: 'rgba(255,255,255,0.05)' }
                     }
                 }
@@ -352,24 +350,34 @@ function updateChart() {
 }
 
 let simInterval: any;
+let renderInterval: any;
 let simTimeout: any;
 
 function startSimulationAnimation() {
     clearInterval(simInterval);
+    clearInterval(renderInterval);
     clearTimeout(simTimeout);
 
     // Initial immediate tick to snap rendering instantly
     runSimulationTick();
+    updateChart();
 
-    // Loop every 0.1s
+    // Fast-compute yielding node positions
     simInterval = setInterval(() => {
         runSimulationTick();
-    }, 100);
+    }, 1);
 
-    // Hard stop after 5s
+    // Update screen at a slower stable 0.1s fraction
+    renderInterval = setInterval(() => {
+        updateChart();
+    }, 500);
+
+    // Hard stop all computation and finalize after 10s
     simTimeout = setTimeout(() => {
         clearInterval(simInterval);
-    }, 5000);
+        clearInterval(renderInterval);
+        updateChart();
+    }, 10000);
 }
 
 function setupUI() {
