@@ -152,11 +152,6 @@ function runSimulationTick() {
             for (const rIdxStr of Object.keys(nodesByRace)) {
                 const rIdx = parseInt(rIdxStr, 10);
 
-                if (driverId === ALONSO_ID && rIdx === fixedRaceIndex) {
-                    nodesByRace[rIdx].Y = 1.0; // Anchor constraint
-                    continue;
-                }
-
                 const node = nodesByRace[rIdx];
                 let weightSum = 0;
                 let valueSum = 0;
@@ -196,6 +191,17 @@ function runSimulationTick() {
                 if (weightSum > 0) {
                     node.Y = valueSum / weightSum;
                 }
+            }
+        }
+    }
+
+    // Apply uniform anchor translation to prevent infinite global drift
+    if (driverNodes[ALONSO_ID] && driverNodes[ALONSO_ID][fixedRaceIndex]) {
+        const refY = driverNodes[ALONSO_ID][fixedRaceIndex].Y;
+        const offset = 1.0 - refY;
+        for (const nodesByRace of Object.values(driverNodes)) {
+            for (const node of Object.values(nodesByRace)) {
+                node.Y += offset;
             }
         }
     }
