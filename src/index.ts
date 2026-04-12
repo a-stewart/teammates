@@ -179,7 +179,7 @@ function runSimulationTick() {
                 if (node.prevRaceIndex !== null && wPrev > 0) {
                     const prevNode = nodesByRace[node.prevRaceIndex];
                     const numMissed = rIdx - node.prevRaceIndex - 1;
-                    const factor = numMissed > 0 ? Math.pow(0.8, Math.min(20, numMissed)) : 1.0;
+                    const factor = numMissed > 0 ? Math.pow(0.7, Math.min(20, numMissed)) : 1.0;
                     weightSum += wPrev * factor;
                     valueSum += wPrev * factor * prevNode.Y;
                 }
@@ -188,7 +188,7 @@ function runSimulationTick() {
                 if (node.nextRaceIndex !== null && wNext > 0) {
                     const nextNode = nodesByRace[node.nextRaceIndex];
                     const numMissed = node.nextRaceIndex - rIdx - 1;
-                    const factor = numMissed > 0 ? Math.pow(0.8, Math.min(20, numMissed)) : 1.0;
+                    const factor = numMissed > 0 ? Math.pow(0.7, Math.min(20, numMissed)) : 1.0;
                     weightSum += wNext * factor;
                     valueSum += wNext * factor * nextNode.Y;
                 }
