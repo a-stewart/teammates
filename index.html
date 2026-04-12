@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="A premium boilerplate for visually stunning F1 data display.">
+    <title>F1 Data Dashboard</title>
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="dist/style.css">
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>F1 Circuit Intelligence</h1>
+            <p>Real-time performance metrics and insights</p>
+        </header>
+
+        <main>
+            <!-- Wide Chart.js Container -->
+            <div style="width: 100%; overflow-x: auto; background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 2rem;">
+                <div style="width: 6000px; height: 600px;">
+                    <canvas id="driver-chart"></canvas>
+                </div>
+            </div>
+
+            <div id="data-grid" class="data-grid">
+                <!-- Data cards will be rendered here by TypeScript -->
+            </div>
+        </main>
+    </div>
+
+    <script src="dist/lap_data.js"></script>
+    <script src="dist/index.js"></script>
+</body>
+</html>

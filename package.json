@@ -1,0 +1,17 @@
+{
+  "name": "f1-data-html",
+  "version": "1.0.0",
+  "description": "F1 Data UI rendered locally via TS and SCSS",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc && sass src/style.scss dist/style.css",
+    "watch": "tsc -w & sass --watch src/style.scss dist/style.css",
+    "build:data": "ts-node --project tsconfig.node.json src/buildData.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "sass": "^1.72.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.0"
+  }
+}
