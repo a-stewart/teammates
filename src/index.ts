@@ -206,7 +206,7 @@ function updateChart() {
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         performances[driverId] = new Array(sortedRaces.length).fill(null);
         for (const [rIdxStr, node] of Object.entries(nodesByRace)) {
-            performances[driverId][parseInt(rIdxStr, 10)] = node.Y;
+            performances[driverId][parseInt(rIdxStr, 10)] = 100 * (1 - node.Y);
         }
     }
 
@@ -221,6 +221,7 @@ function updateChart() {
 
         datasets.push({
             label: driverName,
+            driverId: driverId,
             data: dataPoints,
             borderColor: color,
             backgroundColor: color,
@@ -302,15 +303,44 @@ function updateChart() {
                             }
                         }
                     },
-                    tooltip: { mode: 'nearest', intersect: false, backgroundColor: 'rgba(15, 23, 42, 0.9)', titleColor: '#fff', bodyColor: '#fff' }
+                    tooltip: { 
+                        mode: 'nearest', intersect: false, backgroundColor: 'rgba(15, 23, 42, 0.9)', titleColor: '#fff', bodyColor: '#fff',
+                        callbacks: {
+                            label: function(context: any) {
+                                let val = context.parsed.y;
+                                return context.dataset.label + ': ' + (val > 0 ? '+' : '') + val.toFixed(2) + '%';
+                            },
+                            afterLabel: function(context: any) {
+                                const dId = context.dataset.driverId;
+                                const rIdx = context.dataIndex;
+                                const node = driverNodes[dId]?.[rIdx];
+                                if (node && node.teammates && node.teammates.length > 0) {
+                                    return node.teammates.map((tm: any) => {
+                                        const tmInfo = driversData[tm.tmId];
+                                        const tmName = tmInfo ? `${tmInfo.forename} ${tmInfo.surname}` : `Driver ${tm.tmId}`;
+                                        const diff = 100 * (1 - tm.ratio);
+                                        
+                                        const tmNode = driverNodes[tm.tmId]?.[rIdx];
+                                        let tmScoreStr = "";
+                                        if (tmNode) {
+                                            const tmScore = 100 * (1 - tmNode.Y);
+                                            tmScoreStr = ` (@${(tmScore > 0 ? '+' : '')}${tmScore.toFixed(2)}%)`;
+                                        }
+
+                                        return `    vs TM: ${(diff > 0 ? '+' : '')}${diff.toFixed(2)}% ${tmName}${tmScoreStr}`;
+                                    });
+                                }
+                                return null;
+                            }
+                        }
+                    }
                 },
                 scales: {
                     x: { ticks: { color: '#94a3b8', maxRotation: 45, minRotation: 45 }, grid: { color: 'rgba(255,255,255,0.05)' } },
                     y: {
-                        title: { display: true, text: 'Computed Rel. Performance (Lower Y = Better time, Reversed higher)', color: '#94a3b8' },
-                        ticks: { color: '#94a3b8' },
-                        grid: { color: 'rgba(255,255,255,0.05)' },
-                        reverse: true
+                        title: { display: true, text: 'Computed Rel. Performance (%)', color: '#94a3b8' },
+                        ticks: { color: '#94a3b8', callback: function(value: any) { return value + '%'; } },
+                        grid: { color: 'rgba(255,255,255,0.05)' }
                     }
                 }
             }
