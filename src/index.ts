@@ -178,15 +178,19 @@ function runSimulationTick() {
                 // 2. Preceding Race Force
                 if (node.prevRaceIndex !== null && wPrev > 0) {
                     const prevNode = nodesByRace[node.prevRaceIndex];
-                    weightSum += wPrev;
-                    valueSum += wPrev * prevNode.Y;
+                    const numMissed = rIdx - node.prevRaceIndex - 1;
+                    const factor = numMissed > 0 ? Math.pow(0.8, Math.min(20, numMissed)) : 1.0;
+                    weightSum += wPrev * factor;
+                    valueSum += wPrev * factor * prevNode.Y;
                 }
 
                 // 3. Proceeding Race Force
                 if (node.nextRaceIndex !== null && wNext > 0) {
                     const nextNode = nodesByRace[node.nextRaceIndex];
-                    weightSum += wNext;
-                    valueSum += wNext * nextNode.Y;
+                    const numMissed = node.nextRaceIndex - rIdx - 1;
+                    const factor = numMissed > 0 ? Math.pow(0.8, Math.min(20, numMissed)) : 1.0;
+                    weightSum += wNext * factor;
+                    valueSum += wNext * factor * nextNode.Y;
                 }
 
                 if (weightSum > 0) {
@@ -208,6 +212,8 @@ function updateChart() {
         }
     }
 
+    const savedVisibility: Record<string, boolean> = JSON.parse(localStorage.getItem('f1_graph_visibility') || '{}');
+
     const datasets = [];
     for (const [driverId, dataPoints] of Object.entries(performances)) {
         const dInfo = driversData[driverId];
@@ -226,7 +232,8 @@ function updateChart() {
             borderWidth: 2,
             pointRadius: 2,
             tension: 0.1,
-            spanGaps: true
+            spanGaps: true,
+            hidden: savedVisibility[driverId] === true
         });
     }
 
@@ -235,6 +242,14 @@ function updateChart() {
 
         // Single/Double click tracker for legend
         let clickTimer: any = null;
+
+        const updateVisibilityCache = (ci: any) => {
+            const vMap: Record<string, boolean> = {};
+            ci.data.datasets.forEach((ds: any, i: number) => {
+                vMap[ds.driverId] = !ci.isDatasetVisible(i);
+            });
+            localStorage.setItem('f1_graph_visibility', JSON.stringify(vMap));
+        };
 
         chartInstance = new Chart(canvas, {
             type: 'line',
@@ -284,6 +299,7 @@ function updateChart() {
                                     });
                                 }
                                 ci.update();
+                                updateVisibilityCache(ci);
                             } else {
                                 // Start timer for single click
                                 clickTimer = setTimeout(() => {
@@ -297,6 +313,7 @@ function updateChart() {
                                         legendItem.hidden = false;
                                     }
                                     ci.update();
+                                    updateVisibilityCache(ci);
                                 }, 250);
                             }
                         }
@@ -344,7 +361,10 @@ function updateChart() {
             }
         });
     } else {
-        chartInstance.data.datasets = datasets;
+        // Update in-place to preserve hidden status and metadata!
+        for (let i = 0; i < datasets.length; i++) {
+            chartInstance.data.datasets[i].data = datasets[i].data;
+        }
         chartInstance.update();
     }
 }
@@ -385,109 +405,54 @@ function setupUI() {
     const wPrevIn = document.getElementById('coeff-prev') as HTMLInputElement;
     const wNextIn = document.getElementById('coeff-next') as HTMLInputElement;
 
-    const lblTm = document.getElementById('label-coeff-tm');
-    const lblPrev = document.getElementById('label-coeff-prev');
-    const lblNext = document.getElementById('label-coeff-next');
+    const lblTm = document.getElementById('label-coeff-tm') as HTMLInputElement;
+    const lblPrev = document.getElementById('label-coeff-prev') as HTMLInputElement;
+    const lblNext = document.getElementById('label-coeff-next') as HTMLInputElement;
 
-    const updateLabelsAndRun = () => {
-        if (lblTm) lblTm.textContent = parseFloat(wTmIn.value).toFixed(1);
-        if (lblPrev) lblPrev.textContent = parseFloat(wPrevIn.value).toFixed(1);
-        if (lblNext) lblNext.textContent = parseFloat(wNextIn.value).toFixed(1);
+    // Load from cache
+    const sTm = localStorage.getItem('f1_c_tm');
+    const sPrev = localStorage.getItem('f1_c_prev');
+    const sNext = localStorage.getItem('f1_c_next');
+    if (sTm) { wTmIn.value = sTm; lblTm.value = sTm; }
+    if (sPrev) { wPrevIn.value = sPrev; lblPrev.value = sPrev; }
+    if (sNext) { wNextIn.value = sNext; lblNext.value = sNext; }
+
+    const updateFromSlider = () => {
+        if (lblTm) lblTm.value = parseFloat(wTmIn.value).toFixed(1);
+        if (lblPrev) lblPrev.value = parseFloat(wPrevIn.value).toFixed(1);
+        if (lblNext) lblNext.value = parseFloat(wNextIn.value).toFixed(1);
+
+        localStorage.setItem('f1_c_tm', wTmIn.value);
+        localStorage.setItem('f1_c_prev', wPrevIn.value);
+        localStorage.setItem('f1_c_next', wNextIn.value);
 
         startSimulationAnimation();
     };
 
-    wTmIn?.addEventListener('input', updateLabelsAndRun);
-    wPrevIn?.addEventListener('input', updateLabelsAndRun);
-    wNextIn?.addEventListener('input', updateLabelsAndRun);
-}
+    const updateFromInput = () => {
+        if (wTmIn) wTmIn.value = parseFloat(lblTm.value).toFixed(1);
+        if (wPrevIn) wPrevIn.value = parseFloat(lblPrev.value).toFixed(1);
+        if (wNextIn) wNextIn.value = parseFloat(lblNext.value).toFixed(1);
 
-// ------------------------------------------------------------------------------------------------
-// Standard Data Plot Table 
-// ------------------------------------------------------------------------------------------------
-const TARGET_PAIRING = "31_8";
+        localStorage.setItem('f1_c_tm', wTmIn.value);
+        localStorage.setItem('f1_c_prev', wPrevIn.value);
+        localStorage.setItem('f1_c_next', wNextIn.value);
 
-function renderRaikkonenMontoyaTable() {
-    const grid = document.getElementById('data-grid');
-    if (!grid) return;
+        startSimulationAnimation();
+    };
 
-    grid.innerHTML = '';
+    // Init display accurately
+    if (lblTm) lblTm.value = parseFloat(wTmIn.value).toFixed(1);
+    if (lblPrev) lblPrev.value = parseFloat(wPrevIn.value).toFixed(1);
+    if (lblNext) lblNext.value = parseFloat(wNextIn.value).toFixed(1);
 
-    const tableContainer = document.createElement('div');
-    tableContainer.style.width = '100%';
-    tableContainer.style.overflowX = 'auto';
+    wTmIn?.addEventListener('input', updateFromSlider);
+    wPrevIn?.addEventListener('input', updateFromSlider);
+    wNextIn?.addEventListener('input', updateFromSlider);
 
-    const table = document.createElement('table');
-    table.style.width = '100%';
-    table.style.borderCollapse = 'collapse';
-    table.style.textAlign = 'left';
-    table.style.marginTop = '2rem';
-
-    table.innerHTML = `
-        <thead>
-            <tr style="border-bottom: 2px solid rgba(255,255,255,0.2);">
-                <th style="padding: 1rem; color: #3b82f6;">Race (Year & Name)</th>
-                <th style="padding: 1rem; color: #3b82f6;">Median Diff (Räikkönen vs Montoya)</th>
-            </tr>
-        </thead>
-        <tbody id="table-body"></tbody>
-    `;
-
-    tableContainer.appendChild(table);
-    grid.appendChild(tableContainer);
-    grid.style.display = 'block';
-
-    const tbody = document.getElementById('table-body');
-    if (!tbody) return;
-
-    const records: { raceId: string; median: number; year: number }[] = [];
-
-    for (const [raceId, pairings] of Object.entries(lapDataPerRace)) {
-        if (TARGET_PAIRING in pairings) {
-            const ratios = pairings[TARGET_PAIRING];
-            const median = getMedian(ratios);
-            const raceInfo = racesData[raceId];
-
-            if (raceInfo && ratios.length > 0) {
-                const rVsM_Median = 1 / median;
-
-                records.push({
-                    raceId,
-                    median: rVsM_Median,
-                    year: parseInt(raceInfo.year, 10)
-                });
-            }
-        }
-    }
-
-    records.sort((a, b) => {
-        if (a.year !== b.year) return a.year - b.year;
-        return parseInt(a.raceId, 10) - parseInt(b.raceId, 10);
-    });
-
-    records.forEach((record, index) => {
-        const raceInfo = racesData[record.raceId];
-        const tr = document.createElement('tr');
-        tr.style.borderBottom = '1px solid rgba(255,255,255,0.1)';
-        tr.style.animation = `fadeIn 0.5s ease-out ${index * 0.05}s both`;
-
-        let diffText = "";
-        let color = "";
-
-        if (record.median < 1) {
-            diffText = `Räikkönen was ${((1 - record.median) * 100).toFixed(3)}% faster`;
-            color = "#4ade80";
-        } else {
-            diffText = `Räikkönen was ${((record.median - 1) * 100).toFixed(3)}% slower`;
-            color = "#f87171";
-        }
-
-        tr.innerHTML = `
-            <td style="padding: 1rem;">${raceInfo.year} ${raceInfo.name}</td>
-            <td style="padding: 1rem; color: ${color}; font-weight: 600;">${diffText}</td>
-        `;
-        tbody.appendChild(tr);
-    });
+    lblTm?.addEventListener('change', updateFromInput);
+    lblPrev?.addEventListener('change', updateFromInput);
+    lblNext?.addEventListener('change', updateFromInput);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -496,7 +461,4 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Initial run
     startSimulationAnimation();
-
-    // Secondary table logic
-    renderRaikkonenMontoyaTable();
 });
