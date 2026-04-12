@@ -48,11 +48,11 @@ function initDataStructures() {
         const raceIndex = raceIndexMap[raceId];
         if (raceIndex === undefined) continue;
 
-        const driverRatiosForRace: Record<string, {tmId: string, ratio: number}[]> = {};
+        const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
 
         for (const [pairingStr, ratios] of Object.entries(pairings)) {
             if (ratios.length === 0) continue;
-            const medianForPair = getMedian(ratios); 
+            const medianForPair = getMedian(ratios);
             const [driverA, driverB] = pairingStr.split('_');
 
             if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
@@ -74,7 +74,58 @@ function initDataStructures() {
         }
     }
 
-    // 3. Post-process chronologically to link next and prev races pointers per driver
+    // 3. Filter Step 1: Remove drivers with less than 20 total races
+    for (const driverId of Object.keys(driverNodes)) {
+        if (Object.keys(driverNodes[driverId]).length < 20) {
+            delete driverNodes[driverId];
+        }
+    }
+
+    const cleanTeammates = () => {
+        for (const driverId of Object.keys(driverNodes)) {
+            for (const raceIdx of Object.keys(driverNodes[driverId])) {
+                const node = driverNodes[driverId][raceIdx as any];
+                node.teammates = node.teammates.filter(tm => driverNodes[tm.tmId] !== undefined);
+            }
+        }
+    };
+    cleanTeammates();
+
+    // 4. Filter Step 2: Remove drivers not connected to Alonso
+    const adjacency: Record<string, Set<string>> = {};
+    for (const driverId of Object.keys(driverNodes)) {
+        adjacency[driverId] = new Set();
+        for (const node of Object.values(driverNodes[driverId])) {
+            for (const tm of node.teammates) {
+                adjacency[driverId].add(tm.tmId);
+            }
+        }
+    }
+
+    const connectedToAlonso = new Set<string>();
+    connectedToAlonso.add(ALONSO_ID);
+    
+    if (driverNodes[ALONSO_ID]) {
+        const queue = [ALONSO_ID];
+        while (queue.length > 0) {
+            const curr = queue.shift()!;
+            for (const neighbor of (adjacency[curr] || [])) {
+                if (!connectedToAlonso.has(neighbor)) {
+                    connectedToAlonso.add(neighbor);
+                    queue.push(neighbor);
+                }
+            }
+        }
+    }
+
+    for (const driverId of Object.keys(driverNodes)) {
+        if (!connectedToAlonso.has(driverId)) {
+            delete driverNodes[driverId];
+        }
+    }
+    cleanTeammates();
+
+    // 5. Post-process chronologically to link next and prev races pointers per driver
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         const racedIndices = Object.keys(nodesByRace).map(Number).sort((a, b) => a - b);
         for (let i = 0; i < racedIndices.length; i++) {
@@ -86,31 +137,24 @@ function initDataStructures() {
     }
 }
 
-function runSimulation() {
+function runSimulationTick() {
     const wTm = parseFloat((document.getElementById('coeff-tm') as HTMLInputElement).value);
     const wPrev = parseFloat((document.getElementById('coeff-prev') as HTMLInputElement).value);
     const wNext = parseFloat((document.getElementById('coeff-next') as HTMLInputElement).value);
 
-    // Reset Y to default 1.0 starting condition
-    for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
-        for (const node of Object.values(nodesByRace)) {
-            node.Y = 1.0;
-        }
-    }
-
     const fixedRaceIndex = raceIndexMap[ALONSO_FIXED_RACE_ID];
-    const ITERATIONS = 300;
-    
-    for (let it = 0; it < ITERATIONS; it++) {
+    const ITERATIONS_PER_TICK = 10;
+
+    for (let it = 0; it < ITERATIONS_PER_TICK; it++) {
         // Gauss-Seidel in-place relaxation
         for (const driverId of Object.keys(driverNodes)) {
             const nodesByRace = driverNodes[driverId];
             for (const rIdxStr of Object.keys(nodesByRace)) {
                 const rIdx = parseInt(rIdxStr, 10);
-                
+
                 if (driverId === ALONSO_ID && rIdx === fixedRaceIndex) {
                     nodesByRace[rIdx].Y = 1.0; // Anchor constraint
-                    continue; 
+                    continue;
                 }
 
                 const node = nodesByRace[rIdx];
@@ -170,7 +214,7 @@ function updateChart() {
     for (const [driverId, dataPoints] of Object.entries(performances)) {
         const dInfo = driversData[driverId];
         const driverName = dInfo ? `${dInfo.forename} ${dInfo.surname}` : `Driver ${driverId}`;
-        
+
         const numId = parseInt(driverId, 10);
         const h = (numId * 137.5) % 360;
         const color = `hsl(${h}, 70%, 65%)`;
@@ -183,12 +227,16 @@ function updateChart() {
             borderWidth: 2,
             pointRadius: 2,
             tension: 0.1,
-            spanGaps: false 
+            spanGaps: true
         });
     }
 
     if (!chartInstance) {
         const canvas = document.getElementById('driver-chart') as HTMLCanvasElement;
+
+        // Single/Double click tracker for legend
+        let clickTimer: any = null;
+
         chartInstance = new Chart(canvas, {
             type: 'line',
             data: {
@@ -198,9 +246,62 @@ function updateChart() {
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
-                animation: { duration: 500 }, 
+                animation: { duration: 500 },
                 plugins: {
-                    legend: { position: 'top', labels: { color: '#f8fafc', boxWidth: 12 } },
+                    legend: {
+                        position: 'top',
+                        labels: { color: '#f8fafc', boxWidth: 12 },
+                        onHover: function (e: any) {
+                            if (e.native && e.native.target) {
+                                (e.native.target as HTMLElement).style.cursor = 'pointer';
+                            }
+                        },
+                        onLeave: function (e: any) {
+                            if (e.native && e.native.target) {
+                                (e.native.target as HTMLElement).style.cursor = 'default';
+                            }
+                        },
+                        onClick: function (e: any, legendItem: any, legend: any) {
+                            console.log('legend clicked', e, legendItem, legend);
+                            const ci = legend.chart;
+                            const index = legendItem.datasetIndex;
+
+                            if (clickTimer) {
+                                // Double click: isolate this dataset
+                                clearTimeout(clickTimer);
+                                clickTimer = null;
+
+                                const isOnlyVisible = ci.data.datasets.every((_: any, i: number) => {
+                                    return i === index ? ci.isDatasetVisible(i) : !ci.isDatasetVisible(i);
+                                });
+
+                                if (isOnlyVisible) {
+                                    // If already isolated, show all
+                                    ci.data.datasets.forEach((_: any, i: number) => ci.show(i));
+                                } else {
+                                    ci.data.datasets.forEach((_: any, i: number) => {
+                                        if (i === index) ci.show(i);
+                                        else ci.hide(i);
+                                    });
+                                }
+                                ci.update();
+                            } else {
+                                // Start timer for single click
+                                clickTimer = setTimeout(() => {
+                                    clickTimer = null;
+                                    // Default toggle behavior
+                                    if (ci.isDatasetVisible(index)) {
+                                        ci.hide(index);
+                                        legendItem.hidden = true;
+                                    } else {
+                                        ci.show(index);
+                                        legendItem.hidden = false;
+                                    }
+                                    ci.update();
+                                }, 250);
+                            }
+                        }
+                    },
                     tooltip: { mode: 'nearest', intersect: false, backgroundColor: 'rgba(15, 23, 42, 0.9)', titleColor: '#fff', bodyColor: '#fff' }
                 },
                 scales: {
@@ -209,7 +310,7 @@ function updateChart() {
                         title: { display: true, text: 'Computed Rel. Performance (Lower Y = Better time, Reversed higher)', color: '#94a3b8' },
                         ticks: { color: '#94a3b8' },
                         grid: { color: 'rgba(255,255,255,0.05)' },
-                        reverse: true 
+                        reverse: true
                     }
                 }
             }
@@ -218,6 +319,27 @@ function updateChart() {
         chartInstance.data.datasets = datasets;
         chartInstance.update();
     }
+}
+
+let simInterval: any;
+let simTimeout: any;
+
+function startSimulationAnimation() {
+    clearInterval(simInterval);
+    clearTimeout(simTimeout);
+
+    // Initial immediate tick to snap rendering instantly
+    runSimulationTick();
+
+    // Loop every 0.1s
+    simInterval = setInterval(() => {
+        runSimulationTick();
+    }, 100);
+
+    // Hard stop after 5s
+    simTimeout = setTimeout(() => {
+        clearInterval(simInterval);
+    }, 5000);
 }
 
 function setupUI() {
@@ -229,27 +351,17 @@ function setupUI() {
     const lblPrev = document.getElementById('label-coeff-prev');
     const lblNext = document.getElementById('label-coeff-next');
 
-    // Debounce listener to not freeze UI while sliding
-    let timer: any;
     const updateLabelsAndRun = () => {
-        if(lblTm) lblTm.textContent = parseFloat(wTmIn.value).toFixed(1);
-        if(lblPrev) lblPrev.textContent = parseFloat(wPrevIn.value).toFixed(1);
-        if(lblNext) lblNext.textContent = parseFloat(wNextIn.value).toFixed(1);
-        
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-            runSimulation();
-        }, 150);
+        if (lblTm) lblTm.textContent = parseFloat(wTmIn.value).toFixed(1);
+        if (lblPrev) lblPrev.textContent = parseFloat(wPrevIn.value).toFixed(1);
+        if (lblNext) lblNext.textContent = parseFloat(wNextIn.value).toFixed(1);
+
+        startSimulationAnimation();
     };
 
     wTmIn?.addEventListener('input', updateLabelsAndRun);
     wPrevIn?.addEventListener('input', updateLabelsAndRun);
     wNextIn?.addEventListener('input', updateLabelsAndRun);
-
-    document.getElementById('run-simulation')?.addEventListener('click', () => {
-        clearTimeout(timer);
-        runSimulation();
-    });
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -261,7 +373,7 @@ function renderRaikkonenMontoyaTable() {
     const grid = document.getElementById('data-grid');
     if (!grid) return;
 
-    grid.innerHTML = ''; 
+    grid.innerHTML = '';
 
     const tableContainer = document.createElement('div');
     tableContainer.style.width = '100%';
@@ -297,10 +409,10 @@ function renderRaikkonenMontoyaTable() {
             const ratios = pairings[TARGET_PAIRING];
             const median = getMedian(ratios);
             const raceInfo = racesData[raceId];
-            
+
             if (raceInfo && ratios.length > 0) {
                 const rVsM_Median = 1 / median;
-                
+
                 records.push({
                     raceId,
                     median: rVsM_Median,
@@ -320,16 +432,16 @@ function renderRaikkonenMontoyaTable() {
         const tr = document.createElement('tr');
         tr.style.borderBottom = '1px solid rgba(255,255,255,0.1)';
         tr.style.animation = `fadeIn 0.5s ease-out ${index * 0.05}s both`;
-        
+
         let diffText = "";
         let color = "";
-        
+
         if (record.median < 1) {
             diffText = `Räikkönen was ${((1 - record.median) * 100).toFixed(3)}% faster`;
-            color = "#4ade80"; 
+            color = "#4ade80";
         } else {
             diffText = `Räikkönen was ${((record.median - 1) * 100).toFixed(3)}% slower`;
-            color = "#f87171"; 
+            color = "#f87171";
         }
 
         tr.innerHTML = `
@@ -343,9 +455,9 @@ function renderRaikkonenMontoyaTable() {
 document.addEventListener('DOMContentLoaded', () => {
     initDataStructures();
     setupUI();
-    
+
     // Initial run
-    runSimulation();
+    startSimulationAnimation();
 
     // Secondary table logic
     renderRaikkonenMontoyaTable();
