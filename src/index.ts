@@ -1,7 +1,3 @@
-// Define globals from our lap_data.js
-declare const lapDataPerRace: Record<string, Record<string, number[]>>;
-declare const racesData: Record<string, { raceId: string; year: string; name: string; }>;
-declare const driversData: Record<string, { driverId: string; forename: string; surname: string; }>;
 declare const Chart: any;
 
 function getMedian(values: number[]): number {
@@ -16,27 +12,26 @@ function getMedian(values: number[]): number {
 // ------------------------------------------------------------------------------------------------
 interface SimNode {
     Y: number;
-    teammates: { tmId: string, ratio: number }[]; // ratio = driver time / teammate time
+    teammates: { tmId: DriverId, ratio: number }[]; // ratio = driver time / teammate time
     prevRaceIndex: number | null;
     nextRaceIndex: number | null;
 }
 
-let driverNodes: Record<string, Record<number, SimNode>> = {};
-let sortedRaces: any[] = [];
-let raceIndexMap: Record<string, number> = {};
+let driverNodes: Record<DriverId, Record<number, SimNode>> = {};
+let sortedRaces: RaceData[] = [];
+let raceIndexMap: Record<RaceId, number> = {};
 let raceLabels: string[] = [];
 let chartInstance: any = null;
 
 // The anchor driver
-const ALONSO_ID = "4";
-const ALONSO_FIXED_RACE_ID = "89"; // 2005 Chinese GP
+const ALONSO_ID: DriverId = "763";
+const ALONSO_FIXED_RACE_ID: RaceId = "766"; // 2005 Chinese GP
 
 function initDataStructures() {
     // 1. Filter and Sort Races
     sortedRaces = Object.values(racesData)
-        .filter(r => parseInt(r.year, 10) >= 1996)
         .sort((a, b) => {
-            if (a.year !== b.year) return parseInt(a.year, 10) - parseInt(b.year, 10);
+            if (a.year !== b.year) return a.year - b.year;
             return parseInt(a.raceId, 10) - parseInt(b.raceId, 10);
         });
 
@@ -152,11 +147,6 @@ function runSimulationTick() {
             for (const rIdxStr of Object.keys(nodesByRace)) {
                 const rIdx = parseInt(rIdxStr, 10);
 
-                if (driverId === ALONSO_ID && rIdx === fixedRaceIndex) {
-                    nodesByRace[rIdx].Y = 1.0; // Anchor constraint
-                    continue;
-                }
-
                 const node = nodesByRace[rIdx];
                 let weightSum = 0;
                 let valueSum = 0;
@@ -196,6 +186,16 @@ function runSimulationTick() {
                 if (weightSum > 0) {
                     node.Y = valueSum / weightSum;
                 }
+            }
+        }
+    }
+
+    // Apply uniform anchor translation to prevent infinite global drift.
+    if (driverNodes[ALONSO_ID] && driverNodes[ALONSO_ID][fixedRaceIndex]) {
+        const refY = driverNodes[ALONSO_ID][fixedRaceIndex].Y;
+        for (const nodesByRace of Object.values(driverNodes)) {
+            for (const node of Object.values(nodesByRace)) {
+                node.Y /= refY;
             }
         }
     }

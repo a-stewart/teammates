@@ -1,3 +1,4 @@
+import { RaceId, RaceData, DriverId, DriverData, LapComparisons } from './types';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -7,21 +8,22 @@ export function forceArray(maybeArray: string | string[]): string[] {
 }
 
 // Basic object to handle a CSV file and make it easy to parse.
-export class CsvDB {
+export class CsvDB<Field extends string> {
     headersIndex: Record<string, number> = {};
-    rows: Record<string, Record<string, string>> = {};
+    rows: Record<string, Record<Field, string>> = {};
 
-    constructor(dataset: string, headers: string[], index: string | string[]) {
+    constructor(dataset: string, headers: Field[], index: string | string[]) {
         const filePath = path.join(__dirname, 'f1db_csv', `${dataset}.csv`);
         const fileContent = fs.readFileSync(filePath, 'utf8');
-        
+
         const lines = fileContent.trim().split('\n');
         let inHeader = true;
 
         for (let line of lines) {
             line = line.trim();
             if (!line) continue;
-            
+
+            // Basic CSV split, ignores quotes if simple
             const row = line.split(',').map(item => {
                 let clean = item.trim();
                 if (clean.startsWith('"') && clean.endsWith('"')) {
@@ -42,7 +44,7 @@ export class CsvDB {
             const keyParts = indexKeys.map(i => row[this.headersIndex[i]]);
             const key = keyParts.join('_');
 
-            this.rows[key] = {};
+            this.rows[key] = {} as Record<Field, string>;
             for (const h of headers) {
                 this.rows[key][h] = row[this.headersIndex[h]];
             }
@@ -54,7 +56,7 @@ export class CsvDB {
         return this.rows[key];
     }
 
-    getValue(id: string | string[], field: string) {
+    getValue(id: string | string[], field: Field) {
         const row = this.getRow(id);
         return row ? row[field] : undefined;
     }
@@ -69,76 +71,134 @@ function getCombinations(array: string[], size: number): string[][] {
     return p([], 0);
 }
 
+// Parse '00:01:17.385' to milliseconds
+export function parseTimeToMs(timeStr: string | undefined): number {
+    if (!timeStr) return NaN;
+    const parts = timeStr.split(':');
+    if (parts.length === 3) {
+        const h = parseFloat(parts[0]) || 0;
+        const m = parseFloat(parts[1]) || 0;
+        const s = parseFloat(parts[2]) || 0;
+        return (h * 3600 + m * 60 + s) * 1000;
+    } else if (parts.length === 2) {
+        const m = parseFloat(parts[0]) || 0;
+        const s = parseFloat(parts[1]) || 0;
+        return (m * 60 + s) * 1000;
+    }
+    return parseFloat(timeStr) * 1000;
+}
+
 // Minimum number of laps two drivers must simultaneously complete to be statistically compared
 export const MIN_COMPARABLE_LAPS = 15;
 
-// Returns a map of Race -> Pairing -> List of Relative Lap Times
-export function getLapComparisonsPerRace(results: CsvDB, laps: CsvDB) {
-    // Get the constructor pairings for every race.
-    const constructors: Record<string, string[]> = {};
+// Rewritten to accept normalized Jolpi tables
+export function getLapComparisonsPerRace(
+    rounds: CsvDB<"id" | "season_id" | "name">,
+    seasons: CsvDB<"id" | "year">,
+    sessions: CsvDB<"id" | "round_id" | "type">,
+    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed">,
+    roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
+    teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
+    drivers: CsvDB<"id" | "forename" | "surname">,
+    laps: CsvDB<"session_entry_id" | "number" | "time">,
+) {
+    // 1. Build racesData and driversData for frontend
+    const racesData: Record<RaceId, RaceData> = {};
+    for (const [roundId, round] of Object.entries(rounds.rows)) {
+        const season = seasons.getRow(round.season_id);
+        const year = parseInt(season?.year ?? "0");
+        if (year < 1996) continue;
+        racesData[roundId] = {
+            raceId: roundId,
+            year,
+            name: round.name
+        };
+    }
 
-    for (const result of Object.values(results.rows)) {
-        const raceId = result["raceId"];
-        const constructorId = result["constructorId"];
-        const key = `${raceId}_${constructorId}`;
-        
-        if (constructors[key]) {
-            constructors[key].push(result["driverId"]);
-        } else {
-            constructors[key] = [result["driverId"]];
+    const driversData: Record<DriverId, DriverData> = {};
+    for (const [driverId, driver] of Object.entries(drivers.rows)) {
+        driversData[driverId] = {
+            driverId: driverId,
+            forename: driver.forename,
+            surname: driver.surname
+        };
+    }
+
+    // 2. Discover Race Sessions (type = 'R')
+    const raceSessionIds = new Set<string>();
+    const sessionToRound: Record<string, string> = {};
+    for (const [sessionId, session] of Object.entries(sessions.rows)) {
+        if (session.type === 'R' && racesData[session.round_id]) {
+            raceSessionIds.add(sessionId);
+            sessionToRound[sessionId] = session.round_id;
         }
     }
 
-    // This will hold the map: raceId -> { "driver1_driver2": [lapRatios] }
-    const lapComparisons: Record<string, Record<string, number[]>> = {};
+    // 3. Map teams/drivers for each SessionEntry
+    const teamSessionEntriesMap: Record<string, Record<string, string[]>> = {};
+    const driverLapsMap: Record<string, number> = {};
+    const seIdToDriver: Record<string, string> = {};
 
-    for (const [key, driverIds] of Object.entries(constructors)) {
-        const [raceId, constructorId] = key.split('_');
+    for (const [seId, se] of Object.entries(sessionEntries.rows)) {
+        if (!raceSessionIds.has(se.session_id)) continue;
 
-        const numDrivers = driverIds.length;
-        if (numDrivers < 2) continue;
+        const roundId = sessionToRound[se.session_id];
+        const roundEntry = roundEntries.getRow(se.round_entry_id);
+        if (!roundEntry) continue;
 
-        driverIds.sort();
-        const pairings = numDrivers === 2 ? [driverIds] : getCombinations(driverIds, 2);
+        const teamDriver = teamDrivers.getRow(roundEntry.team_driver_id);
+        if (!teamDriver) continue;
 
-        for (const pairing of pairings) {
-            const lapAStr = results.getValue([raceId, pairing[0]], "laps");
-            const lapBStr = results.getValue([raceId, pairing[1]], "laps");
-            
-            const lapsA = lapAStr ? parseInt(lapAStr, 10) : 0;
-            const lapsB = lapBStr ? parseInt(lapBStr, 10) : 0;
-            
-            const comparableLaps = Math.min(lapsA, lapsB);
-            if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
+        const driverId = teamDriver.driver_id;
+        const teamId = teamDriver.team_id;
 
-            const pairingKey = pairing.join('_');
+        if (!teamSessionEntriesMap[roundId]) teamSessionEntriesMap[roundId] = {};
+        if (!teamSessionEntriesMap[roundId][teamId]) teamSessionEntriesMap[roundId][teamId] = [];
 
-            if (!lapComparisons[raceId]) {
-                lapComparisons[raceId] = {};
-            }
-            if (!lapComparisons[raceId][pairingKey]) {
-                lapComparisons[raceId][pairingKey] = [];
-            }
+        teamSessionEntriesMap[roundId][teamId].push(seId);
+        seIdToDriver[seId] = driverId;
+        driverLapsMap[seId] = parseInt(se.laps_completed, 10) || 0;
+    }
 
-            const lapComparisonsForPair = lapComparisons[raceId][pairingKey];
+    // 4. Compare laps between teammates!
+    const lapComparisons: LapComparisons = {};
 
-            for (let lap = 1; lap <= comparableLaps; lap++) {
-                const lapId = String(lap);
+    for (const roundId of Object.keys(teamSessionEntriesMap)) {
+        for (const teamId of Object.keys(teamSessionEntriesMap[roundId])) {
+            const seIds = teamSessionEntriesMap[roundId][teamId];
+            if (seIds.length < 2) continue; // Needs at least 2 drivers (teammates)
 
-                const timeA = laps.getValue([raceId, pairing[0], lapId], "milliseconds");
-                const timeB = laps.getValue([raceId, pairing[1], lapId], "milliseconds");
+            const driversInTeam = seIds.map(seId => seIdToDriver[seId]).sort();
+            const pairings = driversInTeam.length === 2 ? [driversInTeam] : getCombinations(driversInTeam, 2);
 
-                if (timeA && timeB) {
-                    const driverALap = parseInt(timeA, 10);
-                    const driverBLap = parseInt(timeB, 10);
-                    
-                    if (!isNaN(driverALap) && !isNaN(driverBLap) && driverBLap !== 0) {
-                        lapComparisonsForPair.push(driverALap / driverBLap);
+            for (const pairing of pairings) {
+                const d1SeId = seIds.find(id => seIdToDriver[id] === pairing[0]);
+                const d2SeId = seIds.find(id => seIdToDriver[id] === pairing[1]);
+                if (!d1SeId || !d2SeId) continue;
+
+                const lapsA = driverLapsMap[d1SeId];
+                const lapsB = driverLapsMap[d2SeId];
+                const comparableLaps = Math.min(lapsA, lapsB);
+
+                if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
+
+                const pairingKey = pairing.join('_');
+                if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
+                if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
+
+                const ratios = lapComparisons[roundId][pairingKey];
+
+                for (let lap = 1; lap <= comparableLaps; lap++) {
+                    const timeA = parseTimeToMs(laps.getValue([d1SeId, String(lap)], "time"));
+                    const timeB = parseTimeToMs(laps.getValue([d2SeId, String(lap)], "time"));
+
+                    if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
+                        ratios.push(timeA / timeB);
                     }
                 }
             }
         }
     }
 
-    return lapComparisons;
+    return { racesData, driversData, lapComparisons };
 }
