@@ -17,12 +17,12 @@ const laps = new CsvDB("formula_one_lap", ["session_entry_id", "number", "time"]
 console.log("Processing lap comparisons per race...");
 const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps);
 
-const outputStr = `const racesData = ${JSON.stringify(comparisons.racesData)};\nconst driversData = ${JSON.stringify(comparisons.driversData)};\nconst lapDataPerRace = ${JSON.stringify(comparisons.lapComparisons)};\n`;
+const outputStr = `
+const racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
+const driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
+const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
+`;
 
-const outPath = path.join(__dirname, '..', 'dist', 'lap_data.js');
-// Ensure dist exists
-if (!fs.existsSync(path.dirname(outPath))) {
-    fs.mkdirSync(path.dirname(outPath), { recursive: true });
-}
+const outPath = path.join(__dirname, 'lap_data.ts');
 fs.writeFileSync(outPath, outputStr);
-console.log("Data successfully written to dist/lap_data.js!");
+console.log("Data successfully written to src/lap_data.ts!");

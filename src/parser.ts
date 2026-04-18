@@ -1,3 +1,4 @@
+import { RaceId, RaceData, DriverId, DriverData, LapComparisons } from './types';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -7,21 +8,21 @@ export function forceArray(maybeArray: string | string[]): string[] {
 }
 
 // Basic object to handle a CSV file and make it easy to parse.
-export class CsvDB {
+export class CsvDB<Field extends string> {
     headersIndex: Record<string, number> = {};
-    rows: Record<string, Record<string, string>> = {};
+    rows: Record<string, Record<Field, string>> = {};
 
-    constructor(dataset: string, headers: string[], index: string | string[]) {
+    constructor(dataset: string, headers: Field[], index: string | string[]) {
         const filePath = path.join(__dirname, 'f1db_csv', `${dataset}.csv`);
         const fileContent = fs.readFileSync(filePath, 'utf8');
-        
+
         const lines = fileContent.trim().split('\n');
         let inHeader = true;
 
         for (let line of lines) {
             line = line.trim();
             if (!line) continue;
-            
+
             // Basic CSV split, ignores quotes if simple
             const row = line.split(',').map(item => {
                 let clean = item.trim();
@@ -43,7 +44,7 @@ export class CsvDB {
             const keyParts = indexKeys.map(i => row[this.headersIndex[i]]);
             const key = keyParts.join('_');
 
-            this.rows[key] = {};
+            this.rows[key] = {} as Record<Field, string>;
             for (const h of headers) {
                 this.rows[key][h] = row[this.headersIndex[h]];
             }
@@ -55,7 +56,7 @@ export class CsvDB {
         return this.rows[key];
     }
 
-    getValue(id: string | string[], field: string) {
+    getValue(id: string | string[], field: Field) {
         const row = this.getRow(id);
         return row ? row[field] : undefined;
     }
@@ -92,21 +93,29 @@ export const MIN_COMPARABLE_LAPS = 15;
 
 // Rewritten to accept normalized Jolpi tables
 export function getLapComparisonsPerRace(
-    rounds: CsvDB, seasons: CsvDB, sessions: CsvDB, sessionEntries: CsvDB, 
-    roundEntries: CsvDB, teamDrivers: CsvDB, drivers: CsvDB, laps: CsvDB
+    rounds: CsvDB<"id" | "season_id" | "name">,
+    seasons: CsvDB<"id" | "year">,
+    sessions: CsvDB<"id" | "round_id" | "type">,
+    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed">,
+    roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
+    teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
+    drivers: CsvDB<"id" | "forename" | "surname">,
+    laps: CsvDB<"session_entry_id" | "number" | "time">,
 ) {
     // 1. Build racesData and driversData for frontend
-    const racesData: Record<string, any> = {};
+    const racesData: Record<RaceId, RaceData> = {};
     for (const [roundId, round] of Object.entries(rounds.rows)) {
         const season = seasons.getRow(round.season_id);
+        const year = parseInt(season?.year ?? "0");
+        if (year < 1996) continue;
         racesData[roundId] = {
             raceId: roundId,
-            year: season ? season.year : "0",
+            year,
             name: round.name
         };
     }
 
-    const driversData: Record<string, any> = {};
+    const driversData: Record<DriverId, DriverData> = {};
     for (const [driverId, driver] of Object.entries(drivers.rows)) {
         driversData[driverId] = {
             driverId: driverId,
@@ -119,7 +128,7 @@ export function getLapComparisonsPerRace(
     const raceSessionIds = new Set<string>();
     const sessionToRound: Record<string, string> = {};
     for (const [sessionId, session] of Object.entries(sessions.rows)) {
-        if (session.type === 'R') {
+        if (session.type === 'R' && racesData[session.round_id]) {
             raceSessionIds.add(sessionId);
             sessionToRound[sessionId] = session.round_id;
         }
@@ -132,7 +141,7 @@ export function getLapComparisonsPerRace(
 
     for (const [seId, se] of Object.entries(sessionEntries.rows)) {
         if (!raceSessionIds.has(se.session_id)) continue;
-        
+
         const roundId = sessionToRound[se.session_id];
         const roundEntry = roundEntries.getRow(se.round_entry_id);
         if (!roundEntry) continue;
@@ -152,7 +161,7 @@ export function getLapComparisonsPerRace(
     }
 
     // 4. Compare laps between teammates!
-    const lapComparisons: Record<string, Record<string, number[]>> = {};
+    const lapComparisons: LapComparisons = {};
 
     for (const roundId of Object.keys(teamSessionEntriesMap)) {
         for (const teamId of Object.keys(teamSessionEntriesMap[roundId])) {
@@ -170,7 +179,7 @@ export function getLapComparisonsPerRace(
                 const lapsA = driverLapsMap[d1SeId];
                 const lapsB = driverLapsMap[d2SeId];
                 const comparableLaps = Math.min(lapsA, lapsB);
-                
+
                 if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
 
                 const pairingKey = pairing.join('_');
