@@ -195,3 +195,68 @@ header {
         font-weight: 600;
     }
 }
+
+.ranking-section {
+    margin-top: 3rem;
+    animation: fadeInUp 0.8s ease-out 0.6s both;
+
+    h2 {
+        font-size: 1.8rem;
+        margin-bottom: 1.5rem;
+        background: linear-gradient(135deg, #60a5fa, #c084fc);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+        display: inline-block;
+    }
+}
+
+#ranking-container {
+    overflow-x: auto;
+}
+
+#ranking-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0 8px;
+    
+    th {
+        text-align: left;
+        padding: 1rem;
+        color: $text-secondary;
+        font-weight: 600;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        font-size: 0.8rem;
+    }
+
+    tbody tr {
+        background: rgba(255, 255, 255, 0.03);
+        transition: all 0.2s ease;
+        
+        &:hover {
+            background: rgba(255, 255, 255, 0.08);
+            transform: scale(1.002);
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        td {
+            padding: 1rem;
+            color: $text-primary;
+            font-size: 0.95rem;
+
+            &:first-child {
+                border-top-left-radius: 12px;
+                border-bottom-left-radius: 12px;
+                font-weight: 800;
+                color: $accent;
+            }
+
+            &:last-child {
+                border-top-right-radius: 12px;
+                border-bottom-right-radius: 12px;
+                font-weight: 600;
+                text-align: right;
+            }
+        }
+    }
+}

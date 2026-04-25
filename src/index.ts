@@ -53,7 +53,7 @@ FIXED_COLOURS.set(driverId('Max', 'Verstappen'), '#0000ff');
 FIXED_COLOURS.set(driverId('Charles', 'Leclerc'), '#ff0000');
 FIXED_COLOURS.set(driverId('Lando', 'Norris'), '#0dff00ff');
 
-const MISSED_RACE_DECAY = 0.8;
+const MISSED_RACE_DECAY = 0.6;
 
 function initDataStructures() {
     // 1. Filter and Sort Races
@@ -196,8 +196,10 @@ function runSimulationTick() {
                 // 2. Preceding Race Force
                 if (node.prevRaceIndex !== null && wPrev > 0) {
                     const prevNode = nodesByRace[node.prevRaceIndex];
-                    const numMissed = rIdx - node.prevRaceIndex - 1;
-                    const factor = numMissed > 0 ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : 1.0;
+                    let factor = 1.0;
+                    if (numMissed > 0) {
+                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0 : 1.0);
+                    }
                     weightSum += wPrev * factor;
                     valueSum += wPrev * factor * prevNode.Y;
                 }
@@ -205,8 +207,10 @@ function runSimulationTick() {
                 // 3. Proceeding Race Force
                 if (node.nextRaceIndex !== null && wNext > 0) {
                     const nextNode = nodesByRace[node.nextRaceIndex];
-                    const numMissed = node.nextRaceIndex - rIdx - 1;
-                    const factor = numMissed > 0 ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : 1.0;
+                    let factor = 1.0;
+                    if (numMissed > 0) {
+                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0 : 1.0);
+                    }
                     weightSum += wNext * factor;
                     valueSum += wNext * factor * nextNode.Y;
                 }
@@ -308,6 +312,35 @@ type AlignedData = [
     ...yValues: (number | null | undefined)[][],
 ];
 
+
+function updateRanking(performances: Record<DriverId, (number | null)[]>) {
+    const sortedDriverIds = Object.keys(performances);
+    const rankings = sortedDriverIds.map(dId => {
+        const perfArray = performances[dId].filter(v => v !== null) as number[];
+        const peak = perfArray.length > 0 ? Math.max(...perfArray) : -Infinity;
+        return { id: dId, peak };
+    });
+
+    // Sort by peak (higher is better)
+    rankings.sort((a, b) => b.peak - a.peak);
+
+    const tbody = document.querySelector('#ranking-table tbody');
+    if (!tbody) return;
+
+    // Only show top performers or limited subset if needed, but here we show all as requested
+    tbody.innerHTML = rankings.map((r, i) => {
+        const dInfo = driversData[r.id];
+        if (r.peak === -Infinity) return ''; // Skip drivers with no data
+        return `
+            <tr>
+                <td>#${i + 1}</td>
+                <td>${dInfo?.forename} ${dInfo?.surname}</td>
+                <td>${(r.peak > 0 ? '+' : '')}${r.peak.toFixed(2)}%</td>
+            </tr>
+        `;
+    }).join('');
+}
+
 function updateChart() {
     const performances: Record<DriverId, (number | null)[]> = {};
 
@@ -369,6 +402,9 @@ function updateChart() {
     } else {
         chartInstance.setData(data);
     }
+
+    // Update the ranking table
+    updateRanking(performances);
 }
 
 let simInterval: any;
