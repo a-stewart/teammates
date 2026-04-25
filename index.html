@@ -6,9 +6,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="A premium boilerplate for visually stunning F1 data display.">
     <title>F1 Data Dashboard</title>
-    <!-- Chart.js CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Dashboard Styling -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
     <link rel="stylesheet" href="dist/style.css">
+    <!-- uPlot Library (Sync Load for Global Availability) -->
+    <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
     <style>
         @keyframes spin {
             0% {
@@ -64,14 +66,13 @@
             <!-- Wide Chart.js Container -->
             <div
                 style="overflow-x: auto; background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 2rem;">
-                <div style="width: 3500px; height: 900px;">
-                    <canvas id="driver-chart"></canvas>
-                </div>
+                <div id="chart-container"></div>
             </div>
 
         </main>
     </div>
 
+    <!-- Dashboard Scripts -->
     <script src="dist/lap_data.js"></script>
     <script src="dist/index.js"></script>
 </body>

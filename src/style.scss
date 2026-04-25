@@ -103,3 +103,95 @@ header {
     from { opacity: 0; scale: 0.95; }
     to { opacity: 1; scale: 1; }
 }
+
+/* uPlot Overrides & Custom Plugins */
+.uplot {
+    font-family: inherit;
+}
+
+.u-legend-x {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 1rem 0;
+    font-size: 0.8rem;
+    color: $text-secondary;
+    justify-content: center;
+
+    tr {
+        display: flex;
+        align-items: center;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 6px;
+        padding: 4px 8px;
+        cursor: pointer;
+        transition: all 0.2s ease;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: rgba(255, 255, 255, 0.2);
+        }
+
+        &.u-off {
+            opacity: 0.3;
+            text-decoration: none;
+        }
+    }
+
+    th {
+        display: none; // Hide series labels headers
+    }
+
+    .u-marker {
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        margin-right: 6px;
+        border: none !important;
+    }
+
+    .u-value {
+        display: none; // Hide values in legend by default
+    }
+}
+
+.u-tooltip {
+    position: absolute;
+    z-index: 1000;
+    background: rgba(15, 23, 42, 0.95);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    border-radius: 8px;
+    padding: 12px;
+    color: #fff;
+    pointer-events: none;
+    font-size: 13px;
+    box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.3);
+    display: none;
+    min-width: 200px;
+
+    .u-tooltip-title {
+        font-weight: 800;
+        margin-bottom: 8px;
+        color: #60a5fa;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        padding-bottom: 4px;
+    }
+
+    .u-tooltip-row {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 4px;
+
+        &.u-tooltip-teammate {
+            color: $text-secondary;
+            font-size: 11px;
+            padding-left: 8px;
+        }
+    }
+    
+    .u-tooltip-value {
+        font-weight: 600;
+    }
+}

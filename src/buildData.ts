@@ -18,9 +18,9 @@ console.log("Processing lap comparisons per race...");
 const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps);
 
 const outputStr = `
-const racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
-const driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
-const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
+var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
+var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
+var lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
 `;
 
 const outPath = path.join(__dirname, 'lap_data.ts');
