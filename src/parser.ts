@@ -96,7 +96,7 @@ export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
     seasons: CsvDB<"id" | "year">,
     sessions: CsvDB<"id" | "round_id" | "type">,
-    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed">,
+    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed" | "time">,
     roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
     teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
     drivers: CsvDB<"id" | "forename" | "surname">,
@@ -107,7 +107,7 @@ export function getLapComparisonsPerRace(
     for (const [roundId, round] of Object.entries(rounds.rows)) {
         const season = seasons.getRow(round.season_id);
         const year = parseInt(season?.year ?? "0");
-        if (year < 1996) continue;
+        if (year < 1991) continue;
         racesData[roundId] = {
             raceId: roundId,
             year,
@@ -180,20 +180,34 @@ export function getLapComparisonsPerRace(
                 const lapsB = driverLapsMap[d2SeId];
                 const comparableLaps = Math.min(lapsA, lapsB);
 
-                if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
-
                 const pairingKey = pairing.join('_');
-                if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
-                if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
+                const year = racesData[roundId]?.year;
+                if (year && year < 1996) {
+                    const timeAStr = sessionEntries.getValue(d1SeId, "time");
+                    const timeBStr = sessionEntries.getValue(d2SeId, "time");
+                    const timeA = parseTimeToMs(timeAStr);
+                    const timeB = parseTimeToMs(timeBStr);
 
-                const ratios = lapComparisons[roundId][pairingKey];
+                    if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB)) {
+                        if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
+                        if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
+                        lapComparisons[roundId][pairingKey].push(timeA / timeB);
+                    }
+                } else {
+                    if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
 
-                for (let lap = 1; lap <= comparableLaps; lap++) {
-                    const timeA = parseTimeToMs(laps.getValue([d1SeId, String(lap)], "time"));
-                    const timeB = parseTimeToMs(laps.getValue([d2SeId, String(lap)], "time"));
+                    if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
+                    if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
 
-                    if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
-                        ratios.push(timeA / timeB);
+                    const ratios = lapComparisons[roundId][pairingKey];
+
+                    for (let lap = 1; lap <= comparableLaps; lap++) {
+                        const timeA = parseTimeToMs(laps.getValue([d1SeId, String(lap)], "time"));
+                        const timeB = parseTimeToMs(laps.getValue([d2SeId, String(lap)], "time"));
+
+                        if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
+                            ratios.push(timeA / timeB);
+                        }
                     }
                 }
             }
