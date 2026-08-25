@@ -54,6 +54,8 @@ FIXED_COLOURS.set(driverId('Charles', 'Leclerc'), '#ff0000');
 FIXED_COLOURS.set(driverId('Lando', 'Norris'), '#0dff00ff');
 
 const MISSED_RACE_DECAY = 0.6;
+const MISSED_RACE_THRESHOLD = 35;
+const MISSED_RACE_DECAY_MODE = false;
 
 function initDataStructures() {
     // 1. Filter and Sort Races
@@ -196,9 +198,10 @@ function runSimulationTick() {
                 // 2. Preceding Race Force
                 if (node.prevRaceIndex !== null && wPrev > 0) {
                     const prevNode = nodesByRace[node.prevRaceIndex];
+                    const numMissed = rIdx - node.prevRaceIndex - 1;
                     let factor = 1.0;
                     if (numMissed > 0) {
-                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0 : 1.0);
+                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0.01 : 1.0);
                     }
                     weightSum += wPrev * factor;
                     valueSum += wPrev * factor * prevNode.Y;
@@ -207,9 +210,10 @@ function runSimulationTick() {
                 // 3. Proceeding Race Force
                 if (node.nextRaceIndex !== null && wNext > 0) {
                     const nextNode = nodesByRace[node.nextRaceIndex];
+                    const numMissed = node.nextRaceIndex - rIdx - 1;
                     let factor = 1.0;
                     if (numMissed > 0) {
-                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0 : 1.0);
+                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0.01 : 1.0);
                     }
                     weightSum += wNext * factor;
                     valueSum += wNext * factor * nextNode.Y;
@@ -278,7 +282,7 @@ function tooltipPlugin(opts: { driverIds: DriverId[] }) {
                     const dId = opts.driverIds[closestSeriesIdx - 1];
                     const dInfo = driversData[dId];
                     html += `<div class="u-tooltip-row">
-                        <span style="color:${s.stroke}">${dInfo?.forename} ${dInfo?.surname}</span>
+                        <span style="color:${s.stroke}">${dInfo?.forename} ${dInfo?.surname}: </span>
                         <span class="u-tooltip-value">${(val > 0 ? '+' : '')}${val.toFixed(2)}%</span>
                     </div>`;
 
@@ -378,7 +382,7 @@ function updateChart() {
         let clickTimer: any = null;
 
         const opts = {
-            width: 7000, height: 850,
+            width: 7000, height: 1000,
             cursor: { drag: { x: false, y: false } },
             scales: { x: { time: false }, y: {} },
             axes: [
