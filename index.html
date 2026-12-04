@@ -270,6 +270,13 @@
                     <input type="number" id="label-coeff-avg" min="0" max="20" step="0.05" value="7"
                         style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
                 </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;"
+                    title="Huber soft-cap (%) on how strongly a single outlier race can pull a driver's rating. Lower = stronger outlier dampening; 5% ≈ uncapped.">
+                    <label for="coeff-huber" style="color: #60a5fa; font-weight: 600;">Outlier Cap (%)</label>
+                    <input type="range" id="coeff-huber" min="0.1" max="5" step="0.05" value="1" style="width: 150px;">
+                    <input type="number" id="label-coeff-huber" min="0.1" max="5" step="0.05" value="1.00"
+                        style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
+                </div>
                 <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
                     <span style="color: #60a5fa; font-weight: 600;">Pre-1996 Data</span>
                     <div id="pre1996-toggle" class="segmented-toggle" role="radiogroup" aria-label="Pre-1996 data source">

@@ -208,6 +208,8 @@ function runSimulationTick() {
     const wPrev = parseFloat((document.getElementById('coeff-prev') as HTMLInputElement).value);
     const wNext = parseFloat((document.getElementById('coeff-next') as HTMLInputElement).value);
     const wAvg = parseFloat((document.getElementById('coeff-avg') as HTMLInputElement).value);
+    const huberPct = parseFloat((document.getElementById('coeff-huber') as HTMLInputElement).value);
+    const huberDelta = (!isNaN(huberPct) && huberPct > 0) ? huberPct / 100 : Infinity;
 
     const fixedRaceIndex = raceIndexMap[ALONSO_FIXED_RACE_ID];
     const ITERATIONS_PER_TICK = 10;
@@ -239,18 +241,20 @@ function runSimulationTick() {
                 let weightSum = 0;
                 let valueSum = 0;
 
-                // 1. Teammate Force
+                // 1. Teammate Force (with Huber soft-cap on residual)
                 if (node.teammates.length > 0 && wTm > 0) {
-                    let tmAnchorSum = 0;
+                    const perTmWeight = wTm / node.teammates.length;
                     for (const tm of node.teammates) {
                         const tmNode = driverNodes[tm.tmId]?.[rIdx];
                         if (tmNode) {
-                            tmAnchorSum += tmNode.Y * tm.ratio;
+                            const target = tmNode.Y * tm.ratio;
+                            const residual = Math.abs(target - node.Y);
+                            const huberScale = residual > huberDelta ? huberDelta / residual : 1.0;
+                            const effectiveWeight = perTmWeight * huberScale;
+                            weightSum += effectiveWeight;
+                            valueSum += effectiveWeight * target;
                         }
                     }
-                    const avgTmAnchor = tmAnchorSum / node.teammates.length;
-                    weightSum += wTm;
-                    valueSum += wTm * avgTmAnchor;
                 }
 
                 // 2. Preceding Race Force
@@ -517,6 +521,7 @@ function setupUI() {
         { rangeId: 'coeff-prev', labelId: 'label-coeff-prev', storageKey: 'f1_c_prev', decimals: 1 },
         { rangeId: 'coeff-next', labelId: 'label-coeff-next', storageKey: 'f1_c_next', decimals: 1 },
         { rangeId: 'coeff-avg', labelId: 'label-coeff-avg', storageKey: 'f1_c_avg', decimals: 2 },
+        { rangeId: 'coeff-huber', labelId: 'label-coeff-huber', storageKey: 'f1_c_huber', decimals: 2 },
     ];
 
     for (const ctrl of controls) {
