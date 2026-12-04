@@ -4,8 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="A premium boilerplate for visually stunning F1 data display.">
-    <title>F1 Data Dashboard</title>
+    <meta name="description" content="Estimated Formula 1 race pace comparing drivers only with their teammate in the same car.">
+    <title>Teammate Normalised Race Pace</title>
     <!-- Dashboard Styling -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
     <link rel="stylesheet" href="dist/style.css">
@@ -35,9 +35,212 @@
 
     <div class="container">
         <header>
-            <h1>F1 Circuit Intelligence</h1>
-            <p>Real-time performance metrics and insights</p>
+            <h1>Teammate Normalised Race Pace</h1>
+            <p>Estimated race pace comparing drivers only with their teammate in the same car.</p>
         </header>
+
+        <section class="methodology-section">
+            <div class="methodology-text">
+                <p>
+                    If two drivers, say <strong>Lewis Hamilton</strong> and <strong>Fernando Alonso</strong>, are teammates in the same car, we can directly compare their race pace and see that at the <strong>2007 European Grand Prix (22 July 2007)</strong>, Lewis Hamilton's median pace was <strong>0.07% faster</strong> than Fernando Alonso's. For every race from 1996 onwards where both teammates complete at least 15 shared laps, we compute the lap-time ratio for each lap they both ran and take the <strong>median</strong> rather than the mean &mdash; naturally filtering out outliers from pit stops, traffic, safety cars, and slow laps (for 1991&ndash;1995, where lap-by-lap data is unavailable, we fall back to total race finish time).
+                </p>
+                <p>
+                    We can also determine that at the <strong>2006 Canadian Grand Prix (25 June 2006)</strong>, Fernando Alonso was <strong>0.99% faster</strong> than <strong>Giancarlo Fisichella</strong>. From just those two data points, we can estimate that Lewis Hamilton would be roughly <strong>1.1% faster</strong> than Giancarlo Fisichella on median race pace. We cannot simply extrapolate this directly across all drivers because overlapping teammate chains produce contradictions; instead, we use a variation of <strong>force-directed graph drawing</strong> to position every driver on the Y-axis for each race using four forces:
+                </p>
+                <ul class="forces-list">
+                    <li>
+                        <span class="force-badge">1</span>
+                        <div><strong>Teammate pace gap:</strong> At the 2007 European Grand Prix, a force pulls Lewis Hamilton toward Fernando Alonso's position offset by 0.07% (a lap-time ratio of 0.9993), with an equal opposite force on Alonso &mdash; imagine a spring between them that pushes them towards being 0.07% apart.</div>
+                    </li>
+                    <li>
+                        <span class="force-badge">2 &amp; 3</span>
+                        <div><strong>Previous &amp; next race continuity:</strong> To prevent a single anomalous race from swinging a driver's rating too heavily &mdash; and to let transitive influence flow across careers from past and future teammates &mdash; each race point is pulled toward that driver's rating in the preceding and following races.</div>
+                    </li>
+                    <li>
+                        <span class="force-badge">4</span>
+                        <div><strong>Era averaging weight:</strong> A restoring force on each race that keeps the grid's average performance centered around 0% over time, preventing gradual drift between eras.</div>
+                    </li>
+                </ul>
+            </div>
+
+            <div class="diagrams-row">
+                <figure class="force-diagram">
+                    <svg viewBox="0 0 640 340" role="img" aria-label="Force-directed spring diagram showing two teammates across three races with past/future race springs and a teammate spring pushing towards a target gap.">
+                        <defs>
+                            <marker id="arrow-up-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                                <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+                            </marker>
+                            <marker id="arrow-gold-1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                                <path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24" />
+                            </marker>
+                        </defs>
+
+                        <!-- Y-axis -->
+                        <line x1="50" y1="290" x2="50" y2="34" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-up-1)" />
+                        <text x="34" y="168" fill="#94a3b8" font-size="11" font-weight="600" text-anchor="middle" transform="rotate(-90 34 168)">Pace Rating (Faster ↑)</text>
+
+                        <!-- Vertical race guide lines -->
+                        <line x1="140" y1="68" x2="140" y2="292" stroke="rgba(148, 163, 184, 0.16)" stroke-width="1" stroke-dasharray="4 4" />
+                        <line x1="340" y1="68" x2="340" y2="292" stroke="rgba(148, 163, 184, 0.25)" stroke-width="1" stroke-dasharray="4 4" />
+                        <line x1="540" y1="68" x2="540" y2="292" stroke="rgba(148, 163, 184, 0.16)" stroke-width="1" stroke-dasharray="4 4" />
+
+                        <!-- Horizontal 0% Era Average guide -->
+                        <line x1="58" y1="174" x2="622" y2="174" stroke="rgba(148, 163, 184, 0.22)" stroke-width="1" stroke-dasharray="5 5" />
+                        <text x="620" y="168" fill="#64748b" font-size="10" text-anchor="end">0% era avg</text>
+
+                        <!-- Race labels -->
+                        <text x="140" y="316" fill="#94a3b8" font-size="12" font-weight="600" text-anchor="middle">Previous Race</text>
+                        <text x="340" y="316" fill="#e2e8f0" font-size="12" font-weight="700" text-anchor="middle">Current Race</text>
+                        <text x="540" y="316" fill="#94a3b8" font-size="12" font-weight="600" text-anchor="middle">Next Race</text>
+
+                        <!-- Past/Future Race Spring callout (top left) -->
+                        <line x1="235" y1="58" x2="235" y2="93" stroke="rgba(248, 113, 113, 0.55)" stroke-width="1.2" stroke-dasharray="3 3" />
+                        <rect x="115" y="12" width="240" height="46" rx="8" fill="rgba(15, 23, 42, 0.92)" stroke="rgba(248, 113, 113, 0.5)" stroke-width="1" />
+                        <text x="235" y="31" fill="#f87171" font-size="11.5" font-weight="700" text-anchor="middle">Past/Future Race Spring</text>
+                        <text x="235" y="47" fill="#cbd5e1" font-size="9.8" text-anchor="middle">Influences result based on prev/future results</text>
+
+                        <!-- Red Driver (Top) continuity springs -->
+                        <path d="M 150.0,111.1 L 169.9,109.3 L 174.9,115.9 L 182.4,101.2 L 192.4,114.3 L 199.9,99.6 L 209.9,112.7 L 217.5,98.0 L 227.5,111.2 L 235.0,96.4 L 245.0,109.6 L 252.5,94.8 L 262.5,108.0 L 270.1,93.3 L 280.1,106.4 L 287.6,91.7 L 297.6,104.8 L 305.1,90.1 L 310.1,96.7 L 330.0,94.9"
+                              fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M 349.9,95.1 L 369.8,97.3 L 373.4,104.7 L 383.7,91.8 L 391.0,106.7 L 401.3,93.7 L 408.5,108.6 L 418.8,95.6 L 426.1,110.5 L 436.4,97.6 L 443.6,112.4 L 453.9,99.5 L 461.2,114.4 L 471.5,101.4 L 478.7,116.3 L 489.0,103.3 L 496.3,118.2 L 506.6,105.3 L 510.2,112.7 L 530.1,114.9"
+                              fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" />
+
+                        <!-- Blue Driver (Bottom) continuity springs -->
+                        <path d="M 150.0,236.9 L 169.9,238.7 L 173.6,246.1 L 183.7,232.9 L 191.2,247.6 L 201.2,234.5 L 208.7,249.2 L 218.7,236.1 L 226.2,250.8 L 236.2,237.6 L 243.8,252.4 L 253.8,239.2 L 261.3,253.9 L 271.3,240.8 L 278.8,255.5 L 288.8,242.4 L 296.3,257.1 L 306.4,243.9 L 310.1,251.3 L 330.0,253.1"
+                              fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M 349.9,252.9 L 369.8,250.7 L 375.0,257.2 L 382.2,242.3 L 392.5,255.3 L 399.8,240.4 L 410.1,253.3 L 417.3,238.5 L 427.6,251.4 L 434.8,236.5 L 445.2,249.5 L 452.4,234.6 L 462.7,247.5 L 469.9,232.7 L 480.2,245.6 L 487.5,230.7 L 497.8,243.7 L 505.0,228.8 L 510.2,235.3 L 530.1,233.1"
+                              fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round" />
+
+                        <!-- Teammate Spring between middle nodes -->
+                        <path d="M 340.0,104.0 L 340.0,118.0 L 331.0,122.0 L 349.0,130.0 L 331.0,138.0 L 349.0,146.0 L 331.0,154.0 L 349.0,162.0 L 331.0,170.0 L 349.0,178.0 L 331.0,186.0 L 349.0,194.0 L 331.0,202.0 L 349.0,210.0 L 331.0,218.0 L 349.0,226.0 L 340.0,230.0 L 340.0,244.0"
+                              fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linejoin="round" />
+
+                        <!-- Push/Pull indicator next to teammate spring -->
+                        <line x1="364" y1="116" x2="364" y2="232" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="3 3" marker-start="url(#arrow-gold-1)" marker-end="url(#arrow-gold-1)" />
+
+                        <!-- Teammate spring callout -->
+                        <rect x="378" y="151" width="166" height="46" rx="8" fill="rgba(15, 23, 42, 0.92)" stroke="rgba(251, 191, 36, 0.45)" stroke-width="1" />
+                        <text x="461" y="170" fill="#fbbf24" font-size="11.5" font-weight="700" text-anchor="middle">Teammate Spring</text>
+                        <text x="461" y="186" fill="#cbd5e1" font-size="10.2" text-anchor="middle">Pushes towards a target gap</text>
+
+                        <!-- Driver labels -->
+                        <text x="122" y="116" fill="#f87171" font-size="12" font-weight="700" text-anchor="end">Driver A</text>
+                        <text x="122" y="240" fill="#60a5fa" font-size="12" font-weight="700" text-anchor="end">Driver B</text>
+
+                        <!-- 6 Nodes -->
+                        <circle cx="140" cy="112" r="7" fill="#ef4444" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="340" cy="94" r="8" fill="#ef4444" stroke="#f8fafc" stroke-width="2.5" />
+                        <circle cx="540" cy="116" r="7" fill="#ef4444" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="140" cy="236" r="7" fill="#3b82f6" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="340" cy="254" r="8" fill="#3b82f6" stroke="#f8fafc" stroke-width="2.5" />
+                        <circle cx="540" cy="232" r="7" fill="#3b82f6" stroke="#f8fafc" stroke-width="2" />
+                    </svg>
+                    <figcaption>Direct teammate comparison: past/future springs smooth each driver's rating across races while the teammate spring pushes them towards their measured gap.</figcaption>
+                </figure>
+
+                <figure class="force-diagram">
+                    <svg viewBox="0 0 640 410" role="img" aria-label="Extended force-directed spring diagram adding a third green driver who is teammates with Driver B in a later race, with a smaller teammate spring target gap.">
+                        <defs>
+                            <marker id="arrow-up-2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                                <path d="M 0 0 L 10 5 L 0 10 z" fill="#94a3b8" />
+                            </marker>
+                            <marker id="arrow-gold-2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                                <path d="M 0 0 L 10 5 L 0 10 z" fill="#fbbf24" />
+                            </marker>
+                        </defs>
+
+                        <!-- Y-axis -->
+                        <line x1="50" y1="364" x2="50" y2="34" stroke="#475569" stroke-width="1.5" marker-end="url(#arrow-up-2)" />
+                        <text x="34" y="200" fill="#94a3b8" font-size="11" font-weight="600" text-anchor="middle" transform="rotate(-90 34 200)">Pace Rating (Faster ↑)</text>
+
+                        <!-- Vertical race guide lines -->
+                        <line x1="140" y1="68" x2="140" y2="366" stroke="rgba(148, 163, 184, 0.16)" stroke-width="1" stroke-dasharray="4 4" />
+                        <line x1="340" y1="68" x2="340" y2="366" stroke="rgba(148, 163, 184, 0.25)" stroke-width="1" stroke-dasharray="4 4" />
+                        <line x1="540" y1="68" x2="540" y2="366" stroke="rgba(148, 163, 184, 0.25)" stroke-width="1" stroke-dasharray="4 4" />
+
+                        <!-- Horizontal 0% Era Average guide -->
+                        <line x1="58" y1="204" x2="622" y2="204" stroke="rgba(148, 163, 184, 0.22)" stroke-width="1" stroke-dasharray="5 5" />
+                        <text x="620" y="198" fill="#64748b" font-size="10" text-anchor="end">0% era avg</text>
+
+                        <!-- Race labels -->
+                        <text x="140" y="388" fill="#94a3b8" font-size="12" font-weight="600" text-anchor="middle">Previous Race</text>
+                        <text x="340" y="388" fill="#e2e8f0" font-size="12" font-weight="700" text-anchor="middle">Current Race</text>
+                        <text x="540" y="388" fill="#e2e8f0" font-size="12" font-weight="700" text-anchor="middle">Next Race</text>
+
+                        <!-- Past/Future Race Spring callout (top left) -->
+                        <line x1="235" y1="58" x2="235" y2="90" stroke="rgba(248, 113, 113, 0.55)" stroke-width="1.2" stroke-dasharray="3 3" />
+                        <rect x="115" y="12" width="240" height="46" rx="8" fill="rgba(15, 23, 42, 0.92)" stroke="rgba(248, 113, 113, 0.5)" stroke-width="1" />
+                        <text x="235" y="31" fill="#f87171" font-size="11.5" font-weight="700" text-anchor="middle">Past/Future Race Spring</text>
+                        <text x="235" y="47" fill="#cbd5e1" font-size="9.8" text-anchor="middle">Influences result based on prev/future results</text>
+
+                        <!-- Red Driver (Top) continuity springs -->
+                        <path d="M 150.0,107.2 L 169.9,105.6 L 174.8,112.2 L 182.5,97.6 L 192.4,110.8 L 200.0,96.2 L 209.9,109.4 L 217.5,94.8 L 227.4,108.0 L 235.1,93.4 L 244.9,106.6 L 252.6,92.0 L 262.5,105.2 L 270.1,90.6 L 280.0,103.8 L 287.6,89.2 L 297.5,102.4 L 305.2,87.8 L 310.1,94.4 L 330.0,92.8"
+                              fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M 350.0,93.0 L 369.9,95.0 L 373.5,102.4 L 383.7,89.3 L 391.1,104.1 L 401.2,91.1 L 408.6,105.9 L 418.8,92.8 L 426.2,107.6 L 436.3,94.6 L 443.7,109.4 L 453.8,96.4 L 461.2,111.2 L 471.4,98.1 L 478.8,112.9 L 488.9,99.9 L 496.3,114.7 L 506.5,101.6 L 510.1,109.0 L 530.0,111.0"
+                              fill="none" stroke="#f87171" stroke-width="2" stroke-linejoin="round" />
+
+                        <!-- Blue Driver (Middle) continuity springs -->
+                        <path d="M 150.0,224.8 L 169.9,226.4 L 173.7,233.7 L 183.6,220.5 L 191.3,235.1 L 201.1,221.9 L 208.8,236.5 L 218.7,223.3 L 226.3,237.9 L 236.2,224.7 L 243.8,239.3 L 253.7,226.1 L 261.3,240.7 L 271.2,227.5 L 278.9,242.1 L 288.7,228.9 L 296.4,243.5 L 306.3,230.3 L 310.1,237.6 L 330.0,239.2"
+                              fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M 350.0,239.0 L 369.9,237.0 L 374.9,243.5 L 382.3,228.7 L 392.5,241.8 L 399.8,227.0 L 410.0,240.0 L 417.4,225.2 L 427.5,238.3 L 434.9,223.5 L 445.1,236.5 L 452.5,221.7 L 462.6,234.8 L 470.0,220.0 L 480.2,233.0 L 487.5,218.2 L 497.7,231.3 L 505.1,216.5 L 510.1,223.0 L 530.0,221.0"
+                              fill="none" stroke="#60a5fa" stroke-width="2" stroke-linejoin="round" />
+
+                        <!-- Green Driver (Bottom) continuity springs -->
+                        <path d="M 150.0,326.7 L 169.9,328.1 L 173.8,335.4 L 183.6,322.0 L 191.3,336.6 L 201.1,323.3 L 208.9,337.8 L 218.6,324.5 L 226.4,339.1 L 236.1,325.7 L 243.9,340.3 L 253.6,326.9 L 261.4,341.5 L 271.1,328.2 L 278.9,342.7 L 288.7,329.4 L 296.4,344.0 L 306.2,330.6 L 310.1,337.9 L 330.0,339.3"
+                              fill="none" stroke="#4ade80" stroke-width="2" stroke-linejoin="round" />
+                        <path d="M 349.9,338.7 L 369.7,336.1 L 375.0,342.5 L 382.0,327.5 L 392.6,340.2 L 399.6,325.2 L 410.2,337.9 L 417.1,322.9 L 427.7,335.7 L 434.7,320.6 L 445.3,333.4 L 452.3,318.3 L 462.9,331.1 L 469.8,316.1 L 480.4,328.8 L 487.4,313.8 L 498.0,326.5 L 505.0,311.5 L 510.3,317.9 L 530.1,315.3"
+                              fill="none" stroke="#4ade80" stroke-width="2" stroke-linejoin="round" />
+
+                        <!-- Teammate Spring 1 (Driver A & Driver B at Current Race) -->
+                        <path d="M 340.0,102.0 L 340.0,114.0 L 331.0,118.3 L 349.0,127.0 L 331.0,135.7 L 349.0,144.3 L 331.0,153.0 L 349.0,161.7 L 331.0,170.3 L 349.0,179.0 L 331.0,187.7 L 349.0,196.3 L 331.0,205.0 L 349.0,213.7 L 340.0,218.0 L 340.0,230.0"
+                              fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linejoin="round" />
+                        <line x1="364" y1="110" x2="364" y2="222" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="3 3" marker-start="url(#arrow-gold-2)" marker-end="url(#arrow-gold-2)" />
+
+                        <!-- Teammate Spring 1 callout -->
+                        <rect x="378" y="143" width="166" height="46" rx="8" fill="rgba(15, 23, 42, 0.92)" stroke="rgba(251, 191, 36, 0.45)" stroke-width="1" />
+                        <text x="461" y="162" fill="#fbbf24" font-size="11.5" font-weight="700" text-anchor="middle">Teammate Spring</text>
+                        <text x="461" y="178" fill="#cbd5e1" font-size="10.2" text-anchor="middle">Pushes towards a target gap</text>
+
+                        <!-- Teammate Spring 2 (Driver B & Driver C at Next Race, smaller target gap) -->
+                        <path d="M 540.0,230.0 L 540.0,238.0 L 532.0,241.6 L 548.0,248.9 L 532.0,256.1 L 548.0,263.4 L 532.0,270.6 L 548.0,277.9 L 532.0,285.1 L 548.0,292.4 L 540.0,296.0 L 540.0,304.0"
+                              fill="none" stroke="#fbbf24" stroke-width="2.4" stroke-linejoin="round" />
+                        <line x1="518" y1="236" x2="518" y2="298" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="3 3" marker-start="url(#arrow-gold-2)" marker-end="url(#arrow-gold-2)" />
+
+                        <!-- Teammate Spring 2 callout (same label, smaller gap) -->
+                        <rect x="342" y="252" width="166" height="46" rx="8" fill="rgba(15, 23, 42, 0.92)" stroke="rgba(251, 191, 36, 0.45)" stroke-width="1" />
+                        <text x="425" y="271" fill="#fbbf24" font-size="11.5" font-weight="700" text-anchor="middle">Teammate Spring</text>
+                        <text x="425" y="287" fill="#cbd5e1" font-size="10.2" text-anchor="middle">Pushes towards a target gap</text>
+
+                        <!-- Driver labels -->
+                        <text x="122" y="112" fill="#f87171" font-size="12" font-weight="700" text-anchor="end">Driver A</text>
+                        <text x="122" y="228" fill="#60a5fa" font-size="12" font-weight="700" text-anchor="end">Driver B</text>
+                        <text x="122" y="330" fill="#4ade80" font-size="12" font-weight="700" text-anchor="end">Driver C</text>
+
+                        <!-- 9 Nodes -->
+                        <circle cx="140" cy="108" r="7" fill="#ef4444" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="340" cy="92" r="8" fill="#ef4444" stroke="#f8fafc" stroke-width="2.5" />
+                        <circle cx="540" cy="112" r="7" fill="#ef4444" stroke="#f8fafc" stroke-width="2" />
+
+                        <circle cx="140" cy="224" r="7" fill="#3b82f6" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="340" cy="240" r="8" fill="#3b82f6" stroke="#f8fafc" stroke-width="2.5" />
+                        <circle cx="540" cy="220" r="8" fill="#3b82f6" stroke="#f8fafc" stroke-width="2.5" />
+
+                        <circle cx="140" cy="326" r="7" fill="#22c55e" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="340" cy="340" r="7" fill="#22c55e" stroke="#f8fafc" stroke-width="2" />
+                        <circle cx="540" cy="314" r="8" fill="#22c55e" stroke="#f8fafc" stroke-width="2.5" />
+                    </svg>
+                    <figcaption>Transitive comparison: adding Driver C as Driver B's teammate in another race links Driver A and Driver C indirectly through Driver B.</figcaption>
+                </figure>
+            </div>
+
+            <p class="methodology-outro">
+                Together, the <strong>past/future race springs</strong> and the <strong>teammate springs</strong> allow us to estimate how two drivers who were never teammates &mdash; such as <strong>Driver A</strong> and <strong>Driver C</strong> above &mdash; would compare with each other. Even without a direct head-to-head race in the same car, Driver B's past/future springs carry their rating across races, connecting their gap to Driver A with their gap to Driver C so the entire field settles onto a single comparable pace scale.
+            </p>
+
+            <p class="methodology-caveats">
+                <strong>Caveats &amp; limitations:</strong> This model measures median race pace only and does not directly account for racecraft such as overtaking ability &mdash; though strong overtakers spend less time held up in traffic, which naturally benefits their pace. Because ratings propagate across teammate links, a driver who struggles to adapt to a particular rule set or car (for example, Kimi R&auml;ikk&ouml;nen on Bridgestone tyres, Lewis Hamilton in the ground-effect era, or drivers in the second Red Bull seat) will not only drop in rating themselves but also pull down their future teammates, while boosting their current teammate and that teammate's subsequent partners; with enough overlapping connections across careers, these effects should largely average out. Drivers running in clean air also enjoy an advantage, though comparing only teammates in the same car helps limit this bias. Finally, the model can penalise drivers who cruise and manage their car once comfortably leading a race, compared with drivers who keep pushing for fastest laps even while well clear of the pack.
+            </p>
+        </section>
 
         <main>
             <!-- Simulation Controls -->
