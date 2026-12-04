@@ -282,7 +282,7 @@
                     <div id="pre1996-toggle" class="segmented-toggle" role="radiogroup" aria-label="Pre-1996 data source">
                         <button type="button" data-mode="none" role="radio" aria-checked="true" class="active">No Data</button>
                         <button type="button" data-mode="combined" role="radio" aria-checked="false"
-                            title="Blends 1991–1995 race finish times with 0.45× scaled 1994–1995 qualifying gaps (drops >4% raw quali outliers, caps per-race delta at ±1%).">Combined</button>
+                            title="Blends 1986–1995 race finish times (1986–1990 restricted to Senna, Prost, Mansell, Piquet, Patrese, Berger) with 0.45× scaled 1994–1995 qualifying gaps (drops >4% raw quali outliers, caps per-race delta at ±1%).">Combined</button>
                         <button type="button" data-mode="race" role="radio" aria-checked="false">Race Pace</button>
                         <button type="button" data-mode="quali" role="radio" aria-checked="false">Qualifying Times (capped at 7%)</button>
                     </div>
@@ -317,8 +317,8 @@
                     <div class="ranking-window-control"
                         title="Ranks drivers by their highest rolling average over N consecutive compared races (1 = single-race peak).">
                         <label for="ranking-window">Peak Window:</label>
-                        <input type="range" id="ranking-window" min="1" max="60" step="1" value="20">
-                        <input type="number" id="label-ranking-window" min="1" max="200" step="1" value="20">
+                        <input type="range" id="ranking-window" min="1" max="60" step="1" value="25">
+                        <input type="number" id="label-ranking-window" min="1" max="200" step="1" value="25">
                         <span>races</span>
                     </div>
                 </div>
@@ -328,7 +328,7 @@
                             <tr>
                                 <th>Rank</th>
                                 <th>Driver</th>
-                                <th id="ranking-metric-header">Peak 20-Race Avg (%)</th>
+                                <th id="ranking-metric-header">Peak 25-Race Avg (%)</th>
                             </tr>
                         </thead>
                         <tbody>

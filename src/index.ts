@@ -15,7 +15,7 @@ const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
 const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
 const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
 const RANKING_WINDOW_STORAGE_KEY = 'f1_ranking_window';
-const DEFAULT_RANKING_WINDOW = 20;
+const DEFAULT_RANKING_WINDOW = 25;
 
 // Combined Pre-1996 calibration constants:
 // Scales 1994-1995 qualifying gaps to match 1996-1998 race-pace spread, blends with
@@ -91,6 +91,23 @@ function driverId(forename: string, surname: string): DriverId {
 const ALONSO_ID: DriverId = driverId('Fernando', 'Alonso');
 const ALONSO_FIXED_RACE_ID: RaceId = "766"; // 2005 Chinese GP
 
+// Late-80s / early-90s icons explicitly exempted from the 20-race minimum
+const EXEMPT_DRIVERS: [string, string][] = [
+    ['Ayrton', 'Senna'],
+    ['Alain', 'Prost'],
+    ['Nigel', 'Mansell'],
+    ['Nelson', 'Piquet'],
+    // Included as a teammate bridge connecting Nigel Mansell's 1988 & 1991-1992 Williams seasons to Michael Schumacher in 1993
+    ['Riccardo', 'Patrese'],
+];
+const EXEMPT_DRIVER_IDS = new Set<DriverId>(
+    EXEMPT_DRIVERS.map(([forename, surname]) => driverId(forename, surname)).filter(Boolean)
+);
+
+// Minimum drivers in a race before applying per-race 0% averaging pull (avoids forcing
+// sparse 2-4 car lead-lap-only races in 1991-1993 to average 0% across only front-runners)
+const MIN_RACE_NODES_FOR_AVG = 8;
+
 const FIXED_COLOURS = new Map<DriverId, string>();
 FIXED_COLOURS.set(ALONSO_ID, '#009dff');
 FIXED_COLOURS.set(driverId('Michael', 'Schumacher'), '#ff0000');
@@ -100,6 +117,10 @@ FIXED_COLOURS.set(driverId('Sebastian', 'Vettel'), '#0000ff');
 FIXED_COLOURS.set(driverId('Max', 'Verstappen'), '#0000ff');
 FIXED_COLOURS.set(driverId('Charles', 'Leclerc'), '#ff0000');
 FIXED_COLOURS.set(driverId('Lando', 'Norris'), '#0dff00ff');
+FIXED_COLOURS.set(driverId('Ayrton', 'Senna'), '#facc15');
+FIXED_COLOURS.set(driverId('Alain', 'Prost'), '#f43f5e');
+FIXED_COLOURS.set(driverId('Nigel', 'Mansell'), '#38bdf8');
+FIXED_COLOURS.set(driverId('Nelson', 'Piquet'), '#fb923c');
 
 const MISSED_RACE_DECAY = 0.6;
 const MISSED_RACE_THRESHOLD = 35;
@@ -123,7 +144,7 @@ function initDataStructures(
     driverIdList = [];
 
     // 1. Filter and Sort Races
-    const minYear = (mode === 'race' || mode === 'combined') ? 1991 : mode === 'quali' ? 1994 : 1996;
+    const minYear = (mode === 'race' || mode === 'combined') ? 1986 : mode === 'quali' ? 1994 : 1996;
     sortedRaces = Object.values(racesData)
         .filter(r => r.year >= minYear)
         .sort((a, b) => {
@@ -259,7 +280,8 @@ function initDataStructures(
                         changed = true;
                     }
                 }
-                if (Object.keys(nodesByRace).length < 20) {
+                const minRaces = EXEMPT_DRIVER_IDS.has(driverId) ? 1 : 20;
+                if (Object.keys(nodesByRace).length < minRaces) {
                     delete driverNodes[driverId];
                     changed = true;
                 }
@@ -332,8 +354,8 @@ function runSimulationTick() {
         if (wAvg > 0) {
             for (let rIdx = 0; rIdx < raceNodes.length; rIdx++) {
                 const nodes = raceNodes[rIdx];
-                if (nodes.length === 0) {
-                    raceAvgY[rIdx] = 1.0;
+                if (nodes.length < MIN_RACE_NODES_FOR_AVG) {
+                    raceAvgY[rIdx] = 0;
                     continue;
                 }
                 let sum = 0;

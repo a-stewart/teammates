@@ -131,6 +131,21 @@ function computeMedian(values: number[]): number {
     return sorted[Math.floor(sorted.length / 2)];
 }
 
+// Start year for pre-1996 historical data (1986-1990 restricted to iconic driver set)
+export const PRE1996_START_YEAR = 1986;
+
+// Restricted set of 1980s drivers included in 1986-1990 race-finish comparisons
+export const RESTRICTED_1980S_DRIVERS: readonly [string, string][] = [
+    ['Ayrton', 'Senna'],
+    ['Alain', 'Prost'],
+    ['Nigel', 'Mansell'],
+    ['Nelson', 'Piquet'],
+    // Included as a teammate bridge connecting Nigel Mansell's 1988 & 1991-1992 Williams seasons to Michael Schumacher in 1993
+    ['Riccardo', 'Patrese'],
+    // Bridges Ayrton Senna's 1990 McLaren season into the 1991-1997 grid
+    ['Gerhard', 'Berger'],
+];
+
 // Rewritten to accept normalized Jolpi tables
 export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
@@ -144,12 +159,12 @@ export function getLapComparisonsPerRace(
     options: Partial<LapFilterOptions> = {},
 ) {
     const opts: LapFilterOptions = { ...DEFAULT_LAP_FILTER_OPTIONS, ...options };
-    // 1. Build racesData (1991+) and driversData for frontend
+    // 1. Build racesData (1986+) and driversData for frontend
     const racesData: Record<RaceId, RaceData> = {};
     for (const [roundId, round] of Object.entries(rounds.rows)) {
         const season = seasons.getRow(round.season_id);
         const year = parseInt(season?.year ?? "0");
-        if (year < 1991) continue;
+        if (year < PRE1996_START_YEAR) continue;
         racesData[roundId] = {
             raceId: roundId,
             year,
@@ -158,12 +173,17 @@ export function getLapComparisonsPerRace(
     }
 
     const driversData: Record<DriverId, DriverData> = {};
+    const restricted1980sIds = new Set<DriverId>();
+    const restricted1980sNames = new Set(RESTRICTED_1980S_DRIVERS.map(([f, s]) => `${f} ${s}`));
     for (const [driverId, driver] of Object.entries(drivers.rows)) {
         driversData[driverId] = {
             driverId: driverId,
             forename: driver.forename,
             surname: driver.surname
         };
+        if (restricted1980sNames.has(`${driver.forename} ${driver.surname}`)) {
+            restricted1980sIds.add(driverId);
+        }
     }
 
     // 2. Discover Race Sessions (type = 'R') and pre-1996 Qualifying Sessions (type = 'QB')
@@ -441,6 +461,10 @@ export function getLapComparisonsPerRace(
                 const pairingKey = pairing.join('_');
 
                 if (year && year < 1996) {
+                    // For 1986-1990, restrict comparisons strictly to the iconic 1980s driver set
+                    if (year < 1991 && (!restricted1980sIds.has(pairing[0]) || !restricted1980sIds.has(pairing[1]))) {
+                        continue;
+                    }
                     const timeA = parseTimeToMs(sessionEntries.getValue(d1SeId, "time"));
                     const timeB = parseTimeToMs(sessionEntries.getValue(d2SeId, "time"));
                     if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
