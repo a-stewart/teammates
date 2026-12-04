@@ -84,9 +84,9 @@ npm run build:data
 - **Relaxation (`runSimulationTick`)**:
   - Each `(driver, race)` node has a `Y` value representing relative lap time (`1.0` = anchor baseline; **lower `Y` is faster**).
   - Displayed percentage is `100 * (1 - node.Y)` (so positive `%` = faster than baseline).
-  - Combines three forces weighted by the UI sliders (`coeff-tm`, `coeff-prev`, `coeff-next`): teammate ratio force, preceding race force, and proceeding race force.
+  - Combines four forces weighted by the UI sliders (`coeff-tm`, `coeff-prev`, `coeff-next`, `coeff-avg`): teammate ratio force, preceding race force, proceeding race force, and per-race multiplicative averaging pull (`node.Y / raceAvgY` to keep each race centered around `Y = 1.0`).
   - Gaps across missed races are controlled by `MISSED_RACE_DECAY_MODE`, `MISSED_RACE_DECAY`, and `MISSED_RACE_THRESHOLD`.
-  - After iterations, all `node.Y` values are normalized by Alonso's `Y` at `ALONSO_FIXED_RACE_ID` (`"766"`, 2005 Chinese GP) to prevent global drift.
+  - When `coeff-avg` is `0`, all `node.Y` values fall back to being normalized by Alonso's `Y` at `ALONSO_FIXED_RACE_ID` (`"766"`, 2005 Chinese GP) to prevent global drift; when `coeff-avg > 0`, fixed-race pinning is disabled.
 - **Animation Loop (`startSimulationAnimation`)**:
   - Runs physics ticks on a 1 ms interval, refreshes uPlot and the ranking table every 100 ms, and auto-stops after 60 s.
 
@@ -95,4 +95,4 @@ npm run build:data
 - `tooltipPlugin` handles both hover tooltips (finding the closest visible series in Y-value space and listing teammate comparisons for that race) and series visibility persistence via the `setSeries` hook.
 - Persisted `localStorage` keys:
   - `f1_graph_visibility` — JSON map of `DriverId -> boolean` for visible chart lines.
-  - `f1_c_tm`, `f1_c_prev`, `f1_c_next` — saved simulation weight slider values.
+  - `f1_c_tm`, `f1_c_prev`, `f1_c_next`, `f1_c_avg` — saved simulation weight slider values.

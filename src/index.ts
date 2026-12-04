@@ -23,6 +23,7 @@ interface SimNode {
 }
 
 let driverNodes: Record<DriverId, Record<number, SimNode>> = {};
+let raceNodes: SimNode[][] = [];
 let sortedRaces: RaceData[] = [];
 let raceIndexMap: Record<RaceId, number> = {};
 let raceLabels: string[] = [];
@@ -151,6 +152,7 @@ function initDataStructures() {
     cleanTeammates();
 
     // 5. Post-process chronologically to link next and prev races pointers per driver
+    raceNodes = Array.from({ length: sortedRaces.length }, () => []);
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         const racedIndices = Object.keys(nodesByRace).map(Number).sort((a, b) => a - b);
         for (let i = 0; i < racedIndices.length; i++) {
@@ -158,6 +160,7 @@ function initDataStructures() {
             const node = nodesByRace[idx];
             if (i > 0) node.prevRaceIndex = racedIndices[i - 1];
             if (i < racedIndices.length - 1) node.nextRaceIndex = racedIndices[i + 1];
+            raceNodes[idx].push(node);
         }
     }
 }
@@ -166,11 +169,28 @@ function runSimulationTick() {
     const wTm = parseFloat((document.getElementById('coeff-tm') as HTMLInputElement).value);
     const wPrev = parseFloat((document.getElementById('coeff-prev') as HTMLInputElement).value);
     const wNext = parseFloat((document.getElementById('coeff-next') as HTMLInputElement).value);
+    const wAvg = parseFloat((document.getElementById('coeff-avg') as HTMLInputElement).value);
 
     const fixedRaceIndex = raceIndexMap[ALONSO_FIXED_RACE_ID];
     const ITERATIONS_PER_TICK = 10;
+    const raceAvgY = new Float64Array(sortedRaces.length);
 
     for (let it = 0; it < ITERATIONS_PER_TICK; it++) {
+        if (wAvg > 0) {
+            for (let rIdx = 0; rIdx < raceNodes.length; rIdx++) {
+                const nodes = raceNodes[rIdx];
+                if (nodes.length === 0) {
+                    raceAvgY[rIdx] = 1.0;
+                    continue;
+                }
+                let sum = 0;
+                for (let i = 0; i < nodes.length; i++) {
+                    sum += nodes[i].Y;
+                }
+                raceAvgY[rIdx] = sum / nodes.length;
+            }
+        }
+
         // Gauss-Seidel in-place relaxation
         for (const driverId of Object.keys(driverNodes)) {
             const nodesByRace = driverNodes[driverId];
@@ -219,6 +239,15 @@ function runSimulationTick() {
                     valueSum += wNext * factor * nextNode.Y;
                 }
 
+                // 4. Per-Race Averaging Pull Force (centers race mean Y around 1.0)
+                if (wAvg > 0) {
+                    const avgY = raceAvgY[rIdx];
+                    if (avgY > 0) {
+                        weightSum += wAvg;
+                        valueSum += wAvg * (node.Y / avgY);
+                    }
+                }
+
                 if (weightSum > 0) {
                     node.Y = valueSum / weightSum;
                 }
@@ -226,8 +255,8 @@ function runSimulationTick() {
         }
     }
 
-    // Apply uniform anchor translation to prevent infinite global drift.
-    if (driverNodes[ALONSO_ID] && driverNodes[ALONSO_ID][fixedRaceIndex]) {
+    // Fallback: pin Alonso's reference race only when Averaging Weight is 0
+    if (wAvg === 0 && driverNodes[ALONSO_ID] && driverNodes[ALONSO_ID][fixedRaceIndex]) {
         const refY = driverNodes[ALONSO_ID][fixedRaceIndex].Y;
         for (const nodesByRace of Object.values(driverNodes)) {
             for (const node of Object.values(nodesByRace)) {
@@ -443,31 +472,39 @@ function startSimulationAnimation() {
 }
 
 function setupUI() {
-    const wTmIn = document.getElementById('coeff-tm') as HTMLInputElement;
-    const wPrevIn = document.getElementById('coeff-prev') as HTMLInputElement;
-    const wNextIn = document.getElementById('coeff-next') as HTMLInputElement;
+    const controls = [
+        { rangeId: 'coeff-tm', labelId: 'label-coeff-tm', storageKey: 'f1_c_tm', decimals: 2 },
+        { rangeId: 'coeff-prev', labelId: 'label-coeff-prev', storageKey: 'f1_c_prev', decimals: 1 },
+        { rangeId: 'coeff-next', labelId: 'label-coeff-next', storageKey: 'f1_c_next', decimals: 1 },
+        { rangeId: 'coeff-avg', labelId: 'label-coeff-avg', storageKey: 'f1_c_avg', decimals: 2 },
+    ];
 
-    const lblTm = document.getElementById('label-coeff-tm') as HTMLInputElement;
-    const lblPrev = document.getElementById('label-coeff-prev') as HTMLInputElement;
-    const lblNext = document.getElementById('label-coeff-next') as HTMLInputElement;
+    for (const ctrl of controls) {
+        const rangeEl = document.getElementById(ctrl.rangeId) as HTMLInputElement;
+        const labelEl = document.getElementById(ctrl.labelId) as HTMLInputElement;
+        if (!rangeEl || !labelEl) continue;
 
-    // Load from cache
-    const sTm = localStorage.getItem('f1_c_tm');
-    const sPrev = localStorage.getItem('f1_c_prev');
-    const sNext = localStorage.getItem('f1_c_next');
-    if (sTm) { wTmIn.value = sTm; lblTm.value = sTm; }
-    if (sPrev) { wPrevIn.value = sPrev; lblPrev.value = sPrev; }
-    if (sNext) { wNextIn.value = sNext; lblNext.value = sNext; }
+        const saved = localStorage.getItem(ctrl.storageKey);
+        if (saved !== null) {
+            rangeEl.value = saved;
+            labelEl.value = saved;
+        }
 
-    const updateControls = () => {
-        lblTm.value = parseFloat(wTmIn.value).toFixed(1);
-        lblPrev.value = parseFloat(wPrevIn.value).toFixed(1);
-        lblNext.value = parseFloat(wNextIn.value).toFixed(1);
-        localStorage.setItem('f1_c_tm', wTmIn.value); localStorage.setItem('f1_c_prev', wPrevIn.value); localStorage.setItem('f1_c_next', wNextIn.value);
-        startSimulationAnimation();
-    };
+        rangeEl.addEventListener('input', () => {
+            labelEl.value = parseFloat(rangeEl.value).toFixed(ctrl.decimals);
+            localStorage.setItem(ctrl.storageKey, rangeEl.value);
+            startSimulationAnimation();
+        });
 
-    [wTmIn, wPrevIn, wNextIn].forEach(el => el?.addEventListener('input', updateControls));
+        labelEl.addEventListener('input', () => {
+            const val = parseFloat(labelEl.value);
+            if (!isNaN(val)) {
+                rangeEl.value = String(val);
+                localStorage.setItem(ctrl.storageKey, String(val));
+                startSimulationAnimation();
+            }
+        });
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

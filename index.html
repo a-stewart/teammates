@@ -45,20 +45,26 @@
                 style="background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 1.5rem; display: flex; gap: 2rem; align-items: center; justify-content: center; flex-wrap: wrap;">
                 <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
                     <label for="coeff-tm" style="color: #60a5fa; font-weight: 600;">Teammate Weight</label>
-                    <input type="range" id="coeff-tm" min="0" max="20" step="0.05" value="0.5" style="width: 150px;">
-                    <input type="number" id="label-coeff-tm" min="0" max="20" step="0.05" value="0.5"
+                    <input type="range" id="coeff-tm" min="0" max="20" step="0.05" value="1" style="width: 150px;">
+                    <input type="number" id="label-coeff-tm" min="0" max="20" step="0.05" value="1"
                         style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
                 </div>
                 <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
                     <label for="coeff-prev" style="color: #60a5fa; font-weight: 600;">Past Race Weight</label>
-                    <input type="range" id="coeff-prev" min="0" max="250" step="0.1" value="20.0" style="width: 150px;">
-                    <input type="number" id="label-coeff-prev" min="0" max="250" step="0.1" value="20.0"
+                    <input type="range" id="coeff-prev" min="0" max="250" step="0.1" value="200" style="width: 150px;">
+                    <input type="number" id="label-coeff-prev" min="0" max="250" step="0.1" value="200"
                         style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
                 </div>
                 <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
                     <label for="coeff-next" style="color: #60a5fa; font-weight: 600;">Future Race Weight</label>
-                    <input type="range" id="coeff-next" min="0" max="250" step="0.1" value="20.0" style="width: 150px;">
-                    <input type="number" id="label-coeff-next" min="0" max="250" step="0.1" value="20.0"
+                    <input type="range" id="coeff-next" min="0" max="250" step="0.1" value="200" style="width: 150px;">
+                    <input type="number" id="label-coeff-next" min="0" max="250" step="0.1" value="200"
+                        style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
+                </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <label for="coeff-avg" style="color: #60a5fa; font-weight: 600;">Averaging Weight</label>
+                    <input type="range" id="coeff-avg" min="0" max="20" step="0.05" value="7" style="width: 150px;">
+                    <input type="number" id="label-coeff-avg" min="0" max="20" step="0.05" value="7"
                         style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
                 </div>
             </div>
