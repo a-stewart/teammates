@@ -175,22 +175,37 @@ function initDataStructures(
         }
     }
 
-    // 3. Filter Step 1: Remove drivers with less than 20 total races
-    for (const driverId of Object.keys(driverNodes)) {
-        if (Object.keys(driverNodes[driverId]).length < 20) {
-            delete driverNodes[driverId];
-        }
-    }
-
-    const cleanTeammates = () => {
-        for (const driverId of Object.keys(driverNodes)) {
-            for (const raceIdx of Object.keys(driverNodes[driverId])) {
-                const node = driverNodes[driverId][raceIdx as any];
-                node.teammates = node.teammates.filter(tm => driverNodes[tm.tmId] !== undefined);
+    // 3. Filter Step 1: Iteratively remove drivers with < 20 valid compared races
+    // and drop any race nodes left with zero valid teammates ("ghost nodes")
+    const pruneGhostNodesAndShortCareers = () => {
+        let changed = true;
+        while (changed) {
+            changed = false;
+            for (const driverId of Object.keys(driverNodes)) {
+                const nodesByRace = driverNodes[driverId];
+                for (const raceIdxStr of Object.keys(nodesByRace)) {
+                    const raceIdx = Number(raceIdxStr);
+                    const node = nodesByRace[raceIdx];
+                    const filtered = node.teammates.filter(
+                        tm => driverNodes[tm.tmId]?.[raceIdx] !== undefined
+                    );
+                    if (filtered.length !== node.teammates.length) {
+                        node.teammates = filtered;
+                        changed = true;
+                    }
+                    if (node.teammates.length === 0) {
+                        delete nodesByRace[raceIdx];
+                        changed = true;
+                    }
+                }
+                if (Object.keys(nodesByRace).length < 20) {
+                    delete driverNodes[driverId];
+                    changed = true;
+                }
             }
         }
     };
-    cleanTeammates();
+    pruneGhostNodesAndShortCareers();
 
     // 4. Filter Step 2: Remove drivers not connected to Alonso
     const adjacency: Record<string, Set<string>> = {};
@@ -224,7 +239,7 @@ function initDataStructures(
             delete driverNodes[driverId];
         }
     }
-    cleanTeammates();
+    pruneGhostNodesAndShortCareers();
 
     // 5. Post-process chronologically to link next and prev races pointers per driver
     raceNodes = Array.from({ length: sortedRaces.length }, () => []);
