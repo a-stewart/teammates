@@ -219,6 +219,41 @@ header {
     to { opacity: 1; scale: 1; }
 }
 
+/* Segmented Toggle */
+.segmented-toggle {
+    display: inline-flex;
+    flex-wrap: wrap;
+    background: rgba(15, 23, 42, 0.7);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 3px;
+
+    button {
+        background: transparent;
+        border: none;
+        color: $text-secondary;
+        font-family: inherit;
+        font-size: 0.82rem;
+        font-weight: 600;
+        padding: 0.4rem 0.75rem;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease;
+
+        &:hover {
+            color: $text-primary;
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        &.active {
+            background: $accent;
+            color: #fff;
+            box-shadow: 0 2px 6px rgba(59, 130, 246, 0.35);
+        }
+    }
+}
+
 /* uPlot Overrides & Custom Plugins */
 .uplot {
     font-family: inherit;

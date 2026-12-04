@@ -91,6 +91,9 @@ export function parseTimeToMs(timeStr: string | undefined): number {
 // Minimum number of laps two drivers must simultaneously complete to be statistically compared
 export const MIN_COMPARABLE_LAPS = 15;
 
+// Maximum allowed qualifying lap-time ratio difference (7%, matching F1's 107% rule)
+export const MAX_QUALI_RATIO = 1.07;
+
 // Rewritten to accept normalized Jolpi tables
 export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
@@ -102,7 +105,7 @@ export function getLapComparisonsPerRace(
     drivers: CsvDB<"id" | "forename" | "surname">,
     laps: CsvDB<"session_entry_id" | "number" | "time">,
 ) {
-    // 1. Build racesData and driversData for frontend
+    // 1. Build racesData (1991+) and driversData for frontend
     const racesData: Record<RaceId, RaceData> = {};
     for (const [roundId, round] of Object.entries(rounds.rows)) {
         const season = seasons.getRow(round.season_id);
@@ -124,12 +127,18 @@ export function getLapComparisonsPerRace(
         };
     }
 
-    // 2. Discover Race Sessions (type = 'R')
+    // 2. Discover Race Sessions (type = 'R') and pre-1996 Qualifying Sessions (type = 'QB')
     const raceSessionIds = new Set<string>();
+    const qualiSessionIds = new Set<string>();
     const sessionToRound: Record<string, string> = {};
     for (const [sessionId, session] of Object.entries(sessions.rows)) {
-        if (session.type === 'R' && racesData[session.round_id]) {
+        const race = racesData[session.round_id];
+        if (!race) continue;
+        if (session.type === 'R') {
             raceSessionIds.add(sessionId);
+            sessionToRound[sessionId] = session.round_id;
+        } else if (session.type === 'QB' && race.year < 1996) {
+            qualiSessionIds.add(sessionId);
             sessionToRound[sessionId] = session.round_id;
         }
     }
@@ -138,9 +147,13 @@ export function getLapComparisonsPerRace(
     const teamSessionEntriesMap: Record<string, Record<string, string[]>> = {};
     const driverLapsMap: Record<string, number> = {};
     const seIdToDriver: Record<string, string> = {};
+    // For pre-1996 qualifying: roundId -> teamId -> driverId -> best quali lap time (ms)
+    const qualiTimesMap: Record<string, Record<string, Record<string, number>>> = {};
 
     for (const [seId, se] of Object.entries(sessionEntries.rows)) {
-        if (!raceSessionIds.has(se.session_id)) continue;
+        const isRace = raceSessionIds.has(se.session_id);
+        const isQuali = qualiSessionIds.has(se.session_id);
+        if (!isRace && !isQuali) continue;
 
         const roundId = sessionToRound[se.session_id];
         const roundEntry = roundEntries.getRow(se.round_entry_id);
@@ -152,18 +165,57 @@ export function getLapComparisonsPerRace(
         const driverId = teamDriver.driver_id;
         const teamId = teamDriver.team_id;
 
-        if (!teamSessionEntriesMap[roundId]) teamSessionEntriesMap[roundId] = {};
-        if (!teamSessionEntriesMap[roundId][teamId]) teamSessionEntriesMap[roundId][teamId] = [];
+        if (isRace) {
+            if (!teamSessionEntriesMap[roundId]) teamSessionEntriesMap[roundId] = {};
+            if (!teamSessionEntriesMap[roundId][teamId]) teamSessionEntriesMap[roundId][teamId] = [];
 
-        teamSessionEntriesMap[roundId][teamId].push(seId);
-        seIdToDriver[seId] = driverId;
-        driverLapsMap[seId] = parseInt(se.laps_completed, 10) || 0;
+            teamSessionEntriesMap[roundId][teamId].push(seId);
+            seIdToDriver[seId] = driverId;
+            driverLapsMap[seId] = parseInt(se.laps_completed, 10) || 0;
+        } else if (isQuali) {
+            const qTime = parseTimeToMs(laps.getValue([seId, ""], "time"));
+            if (qTime && !isNaN(qTime)) {
+                if (!qualiTimesMap[roundId]) qualiTimesMap[roundId] = {};
+                if (!qualiTimesMap[roundId][teamId]) qualiTimesMap[roundId][teamId] = {};
+                const prevBest = qualiTimesMap[roundId][teamId][driverId];
+                if (prevBest === undefined || qTime < prevBest) {
+                    qualiTimesMap[roundId][teamId][driverId] = qTime;
+                }
+            }
+        }
     }
 
     // 4. Compare laps between teammates!
     const lapComparisons: LapComparisons = {};
+    const pre1996RaceData: LapComparisons = {};
+    const pre1996QualiData: LapComparisons = {};
 
+    // Pre-1996 Option A: Qualifying lap times (capped at 7% difference)
+    for (const roundId of Object.keys(qualiTimesMap)) {
+        for (const teamId of Object.keys(qualiTimesMap[roundId])) {
+            const driverTimes = qualiTimesMap[roundId][teamId];
+            const driversInTeam = Object.keys(driverTimes).sort();
+            if (driversInTeam.length < 2) continue;
+
+            const pairings = driversInTeam.length === 2 ? [driversInTeam] : getCombinations(driversInTeam, 2);
+            for (const pairing of pairings) {
+                const timeA = driverTimes[pairing[0]];
+                const timeB = driverTimes[pairing[1]];
+                if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
+                    const ratio = timeA / timeB;
+                    if (ratio > MAX_QUALI_RATIO || ratio < 1 / MAX_QUALI_RATIO) continue;
+                    const pairingKey = pairing.join('_');
+                    if (!pre1996QualiData[roundId]) pre1996QualiData[roundId] = {};
+                    if (!pre1996QualiData[roundId][pairingKey]) pre1996QualiData[roundId][pairingKey] = [];
+                    pre1996QualiData[roundId][pairingKey].push(ratio);
+                }
+            }
+        }
+    }
+
+    // Race sessions: Pre-1996 Option B (total race finish time) + 1996+ (lap-by-lap)
     for (const roundId of Object.keys(teamSessionEntriesMap)) {
+        const year = racesData[roundId]?.year;
         for (const teamId of Object.keys(teamSessionEntriesMap[roundId])) {
             const seIds = teamSessionEntriesMap[roundId][teamId];
             if (seIds.length < 2) continue; // Needs at least 2 drivers (teammates)
@@ -176,24 +228,21 @@ export function getLapComparisonsPerRace(
                 const d2SeId = seIds.find(id => seIdToDriver[id] === pairing[1]);
                 if (!d1SeId || !d2SeId) continue;
 
-                const lapsA = driverLapsMap[d1SeId];
-                const lapsB = driverLapsMap[d2SeId];
-                const comparableLaps = Math.min(lapsA, lapsB);
-
                 const pairingKey = pairing.join('_');
-                const year = racesData[roundId]?.year;
-                if (year && year < 1996) {
-                    const timeAStr = sessionEntries.getValue(d1SeId, "time");
-                    const timeBStr = sessionEntries.getValue(d2SeId, "time");
-                    const timeA = parseTimeToMs(timeAStr);
-                    const timeB = parseTimeToMs(timeBStr);
 
-                    if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB)) {
-                        if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
-                        if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
-                        lapComparisons[roundId][pairingKey].push(timeA / timeB);
+                if (year && year < 1996) {
+                    const timeA = parseTimeToMs(sessionEntries.getValue(d1SeId, "time"));
+                    const timeB = parseTimeToMs(sessionEntries.getValue(d2SeId, "time"));
+                    if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
+                        if (!pre1996RaceData[roundId]) pre1996RaceData[roundId] = {};
+                        if (!pre1996RaceData[roundId][pairingKey]) pre1996RaceData[roundId][pairingKey] = [];
+                        pre1996RaceData[roundId][pairingKey].push(timeA / timeB);
                     }
                 } else {
+                    const lapsA = driverLapsMap[d1SeId];
+                    const lapsB = driverLapsMap[d2SeId];
+                    const comparableLaps = Math.min(lapsA, lapsB);
+
                     if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
 
                     if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
@@ -214,5 +263,5 @@ export function getLapComparisonsPerRace(
         }
     }
 
-    return { racesData, driversData, lapComparisons };
+    return { racesData, driversData, lapComparisons, pre1996RaceData, pre1996QualiData };
 }

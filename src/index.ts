@@ -4,6 +4,21 @@ declare const uPlot: any;
 // declare const racesData: Record<RaceId, RaceData>;
 // declare const driversData: Record<DriverId, DriverData>;
 // declare const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>>;
+// declare const pre1996RaceData: Record<RaceId, Record<PairingKey, number[]>>;
+// declare const pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>>;
+
+type Pre1996Mode = 'none' | 'race' | 'quali';
+const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
+
+function getSavedPre1996Mode(): Pre1996Mode {
+    const saved = localStorage.getItem(PRE1996_STORAGE_KEY);
+    if (saved === 'race' || saved === 'quali' || saved === 'none') {
+        return saved;
+    }
+    return 'none';
+}
+
+let pre1996Mode: Pre1996Mode = getSavedPre1996Mode();
 
 function getMedian(values: number[]): number {
     if (values.length === 0) return 0;
@@ -58,45 +73,68 @@ const MISSED_RACE_DECAY = 0.6;
 const MISSED_RACE_THRESHOLD = 35;
 const MISSED_RACE_DECAY_MODE = false;
 
-function initDataStructures() {
+function initDataStructures(mode: Pre1996Mode = pre1996Mode) {
+    // Reset existing chart and simulation structures when (re)initializing
+    if (chartInstance) {
+        chartInstance.destroy();
+        chartInstance = null;
+    }
+    driverNodes = {};
+    raceNodes = [];
+    sortedRaces = [];
+    raceIndexMap = {};
+    raceLabels = [];
+    driverIdList = [];
+
     // 1. Filter and Sort Races
+    const minYear = mode === 'race' ? 1991 : mode === 'quali' ? 1994 : 1996;
     sortedRaces = Object.values(racesData)
+        .filter(r => r.year >= minYear)
         .sort((a, b) => {
-        if (a.year !== b.year) return a.year - b.year;
-        return parseInt(a.raceId, 10) - parseInt(b.raceId, 10);
-    });
+            if (a.year !== b.year) return a.year - b.year;
+            return parseInt(a.raceId, 10) - parseInt(b.raceId, 10);
+        });
 
     sortedRaces.forEach((race, i) => raceIndexMap[race.raceId] = i);
     raceLabels = sortedRaces.map(r => `${r.year} ${r.name}`);
 
     // 2. Parse nodes and lap ratios
-    for (const [raceId, pairings] of Object.entries(lapDataPerRace)) {
-        const raceIndex = raceIndexMap[raceId];
-        if (raceIndex === undefined) continue;
+    const sources: LapComparisons[] = [lapDataPerRace];
+    if (mode === 'race') {
+        sources.unshift(pre1996RaceData);
+    } else if (mode === 'quali') {
+        sources.unshift(pre1996QualiData);
+    }
 
-        const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
+    for (const source of sources) {
+        for (const [raceId, pairings] of Object.entries(source)) {
+            const raceIndex = raceIndexMap[raceId];
+            if (raceIndex === undefined) continue;
 
-        for (const [pairingStr, ratios] of Object.entries(pairings)) {
-            if (ratios.length === 0) continue;
-            const medianForPair = getMedian(ratios);
-            const [driverA, driverB] = pairingStr.split('_');
+            const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
 
-            if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
-            driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
+            for (const [pairingStr, ratios] of Object.entries(pairings)) {
+                if (ratios.length === 0) continue;
+                const medianForPair = getMedian(ratios);
+                const [driverA, driverB] = pairingStr.split('_');
 
-            if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
-            driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
-        }
+                if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
+                driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
 
-        // Populate driverNodes
-        for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
-            if (!driverNodes[driverId]) driverNodes[driverId] = {};
-            driverNodes[driverId][raceIndex] = {
-                Y: 1.0,
-                teammates: tmRatios,
-                prevRaceIndex: null,
-                nextRaceIndex: null
-            };
+                if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
+                driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
+            }
+
+            // Populate driverNodes
+            for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
+                if (!driverNodes[driverId]) driverNodes[driverId] = {};
+                driverNodes[driverId][raceIndex] = {
+                    Y: 1.0,
+                    teammates: tmRatios,
+                    prevRaceIndex: null,
+                    nextRaceIndex: null
+                };
+            }
         }
     }
 
@@ -316,13 +354,15 @@ function tooltipPlugin(opts: { driverIds: DriverId[] }) {
                     </div>`;
 
 
-                    const comp: SimNode = driverNodes[dId][idx];
-                    for (const tm of comp.teammates) {
-                        const tmInfo = driversData[tm.tmId];
-                        html += `<div class="u-tooltip-row">
-                            <span class="u-tooltip-value">${(tm.ratio < 1 ? '+' : '')}${(100 * (1 - tm.ratio)).toFixed(2)}%</span>
-                            <span style="color:${s.stroke}">${tmInfo?.forename} ${tmInfo?.surname}</span>
-                        </div>`;
+                    const comp = driverNodes[dId]?.[idx];
+                    if (comp) {
+                        for (const tm of comp.teammates) {
+                            const tmInfo = driversData[tm.tmId];
+                            html += `<div class="u-tooltip-row">
+                                <span class="u-tooltip-value">${(tm.ratio < 1 ? '+' : '')}${(100 * (1 - tm.ratio)).toFixed(2)}%</span>
+                                <span style="color:${s.stroke}">${tmInfo?.forename} ${tmInfo?.surname}</span>
+                            </div>`;
+                        }
                     }
                 }
                 tooltip.innerHTML = html;
@@ -505,10 +545,32 @@ function setupUI() {
             }
         });
     }
+
+    const pre1996Buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('#pre1996-toggle button[data-mode]'));
+    const syncPre1996Buttons = () => {
+        for (const btn of pre1996Buttons) {
+            const isActive = btn.dataset.mode === pre1996Mode;
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-checked', String(isActive));
+        }
+    };
+    syncPre1996Buttons();
+
+    for (const btn of pre1996Buttons) {
+        btn.addEventListener('click', () => {
+            const mode = btn.dataset.mode as Pre1996Mode | undefined;
+            if (!mode || mode === pre1996Mode) return;
+            pre1996Mode = mode;
+            localStorage.setItem(PRE1996_STORAGE_KEY, mode);
+            syncPre1996Buttons();
+            initDataStructures(pre1996Mode);
+            startSimulationAnimation();
+        });
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    initDataStructures();
+    initDataStructures(pre1996Mode);
     setupUI();
 
     // Initial run

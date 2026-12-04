@@ -42,7 +42,7 @@
         <section class="methodology-section">
             <div class="methodology-text">
                 <p>
-                    If two drivers, say <strong>Lewis Hamilton</strong> and <strong>Fernando Alonso</strong>, are teammates in the same car, we can directly compare their race pace and see that at the <strong>2007 European Grand Prix (22 July 2007)</strong>, Lewis Hamilton was <strong>0.07% faster</strong> per lap than Fernando Alonso (median across the race). For every race from 1996 onwards where both teammates complete at least 15 shared laps, we compute the lap-time ratio for each lap they both ran and take the <strong>median</strong> rather than the mean &mdash; naturally filtering out outliers from pit stops, traffic, safety cars, and slow laps. In other words, at the 2007 European Grand Prix, Hamilton was <strong>0.07% faster (or more)</strong> than Alonso on half of the laps they both completed. (For 1991&ndash;1995, where lap-by-lap data is unavailable, we fall back to total race finish time.)
+                    If two drivers, say <strong>Lewis Hamilton</strong> and <strong>Fernando Alonso</strong>, are teammates in the same car, we can directly compare their race pace and see that at the <strong>2007 European Grand Prix (22 July 2007)</strong>, Lewis Hamilton was <strong>0.07% faster</strong> per lap than Fernando Alonso (median across the race). For every race from 1996 onwards where both teammates complete at least 15 shared laps, we compute the lap-time ratio for each lap they both ran and take the <strong>median</strong> rather than the mean &mdash; naturally filtering out outliers from pit stops, traffic, safety cars, and slow laps. In other words, at the 2007 European Grand Prix, Hamilton was <strong>0.07% faster (or more)</strong> than Alonso on half of the laps they both completed. (Pre-1996 races are excluded by default since lap-by-lap data is unavailable, though you can optionally enable race finish times or qualifying times capped at 7% below.)
                 </p>
                 <p>
                     We can also determine that at the <strong>2006 Canadian Grand Prix (25 June 2006)</strong>, Fernando Alonso was <strong>0.99% faster</strong> than <strong>Giancarlo Fisichella</strong>. From just those two data points, we can estimate that Lewis Hamilton would be roughly <strong>1.1% faster</strong> than Giancarlo Fisichella in median lap-by-lap pace. We cannot simply extrapolate this directly across all drivers because overlapping teammate chains produce contradictions; instead, we use a variation of <strong>force-directed graph drawing</strong> to position every driver on the Y-axis for each race using four forces:
@@ -269,6 +269,14 @@
                     <input type="range" id="coeff-avg" min="0" max="20" step="0.05" value="7" style="width: 150px;">
                     <input type="number" id="label-coeff-avg" min="0" max="20" step="0.05" value="7"
                         style="width: 70px; text-align: center; background: rgba(0,0,0,0.3); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 4px; padding: 2px;">
+                </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <span style="color: #60a5fa; font-weight: 600;">Pre-1996 Data</span>
+                    <div id="pre1996-toggle" class="segmented-toggle" role="radiogroup" aria-label="Pre-1996 data source">
+                        <button type="button" data-mode="none" role="radio" aria-checked="true" class="active">No Data</button>
+                        <button type="button" data-mode="race" role="radio" aria-checked="false">Race Pace</button>
+                        <button type="button" data-mode="quali" role="radio" aria-checked="false">Qualifying Times (capped at 7%)</button>
+                    </div>
                 </div>
             </div>
 

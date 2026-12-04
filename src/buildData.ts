@@ -21,6 +21,8 @@ const outputStr = `
 var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
 var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
 var lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
+var pre1996RaceData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.pre1996RaceData)};
+var pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.pre1996QualiData)};
 `;
 
 const outPath = path.join(__dirname, 'lap_data.ts');
