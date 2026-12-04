@@ -174,15 +174,67 @@ export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
     seasons: CsvDB<"id" | "year">,
     sessions: CsvDB<"id" | "round_id" | "type">,
-    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed" | "time">,
+    sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed" | "time" | "position">,
     roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
     teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
     drivers: CsvDB<"id" | "forename" | "surname" | "date_of_birth">,
     laps: CsvDB<"session_entry_id" | "number" | "time" | "position">,
     options: Partial<LapFilterOptions> = {},
     teams?: CsvDB<"id" | "name">,
+    driverChampionships?: CsvDB<"id" | "driver_id" | "position" | "round_number" | "session_number" | "year">,
 ) {
     const opts: LapFilterOptions = { ...DEFAULT_LAP_FILTER_OPTIONS, ...options };
+
+    // Count total scheduled rounds per season year (used to exclude in-progress seasons from title counts)
+    const roundsPerYear: Record<number, number> = {};
+    for (const round of Object.values(rounds.rows)) {
+        const season = seasons.getRow(round.season_id);
+        const year = parseInt(season?.year ?? "0", 10);
+        if (year > 0) roundsPerYear[year] = (roundsPerYear[year] || 0) + 1;
+    }
+
+    // Count career World Championships from completed seasons
+    const titlesByDriver: Record<DriverId, number> = {};
+    if (driverChampionships) {
+        const maxKeyByYear: Record<number, number> = {};
+        for (const row of Object.values(driverChampionships.rows)) {
+            const yr = parseInt(row.year, 10);
+            const rn = parseInt(row.round_number || "0", 10);
+            const sn = parseInt(row.session_number || "0", 10);
+            if (isNaN(yr)) continue;
+            const key = rn * 100 + sn;
+            if (maxKeyByYear[yr] === undefined || key > maxKeyByYear[yr]) {
+                maxKeyByYear[yr] = key;
+            }
+        }
+        for (const row of Object.values(driverChampionships.rows)) {
+            const yr = parseInt(row.year, 10);
+            const rn = parseInt(row.round_number || "0", 10);
+            const sn = parseInt(row.session_number || "0", 10);
+            if (isNaN(yr) || row.position !== "1") continue;
+            // Only count completed seasons (final championship round reached the season's round count)
+            if (rn < (roundsPerYear[yr] || 0)) continue;
+            if (rn * 100 + sn === maxKeyByYear[yr]) {
+                titlesByDriver[row.driver_id] = (titlesByDriver[row.driver_id] || 0) + 1;
+            }
+        }
+    }
+
+    // Count all-time F1 Grand Prix race wins across all years
+    const allRaceSessionIds = new Set<string>();
+    for (const [sessionId, session] of Object.entries(sessions.rows)) {
+        if (session.type === 'R') allRaceSessionIds.add(sessionId);
+    }
+    const winsByDriver: Record<DriverId, number> = {};
+    for (const se of Object.values(sessionEntries.rows)) {
+        if (se.position !== "1" || !allRaceSessionIds.has(se.session_id)) continue;
+        const re = roundEntries.getRow(se.round_entry_id);
+        const td = re ? teamDrivers.getRow(re.team_driver_id) : undefined;
+        if (td) {
+            winsByDriver[td.driver_id] = (winsByDriver[td.driver_id] || 0) + 1;
+        }
+    }
+
     // 1. Build racesData (1986+) and driversData for frontend
     const racesData: Record<RaceId, RaceData> = {};
     for (const [roundId, round] of Object.entries(rounds.rows)) {
@@ -201,11 +253,15 @@ export function getLapComparisonsPerRace(
     const restricted1980sNames = new Set(RESTRICTED_1980S_DRIVERS.map(([f, s]) => `${f} ${s}`));
     for (const [driverId, driver] of Object.entries(drivers.rows)) {
         const parsedBirthYear = driver.date_of_birth ? parseInt(driver.date_of_birth.slice(0, 4), 10) : NaN;
+        const titles = titlesByDriver[driverId] || 0;
+        const wins = winsByDriver[driverId] || 0;
         driversData[driverId] = {
             driverId: driverId,
             forename: driver.forename,
             surname: driver.surname,
             ...(!isNaN(parsedBirthYear) ? { birthYear: parsedBirthYear } : {}),
+            ...(titles > 0 ? { titles } : {}),
+            ...(wins > 0 ? { wins } : {}),
         };
         if (restricted1980sNames.has(`${driver.forename} ${driver.surname}`)) {
             restricted1980sIds.add(driverId);

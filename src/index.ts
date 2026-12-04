@@ -18,6 +18,7 @@ const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
 const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
 const TRANSITION_DECAY_STORAGE_KEY = 'f1_transition_decay';
 const AGE_CURVE_STORAGE_KEY = 'f1_age_curve';
+const SHOW_LABELS_STORAGE_KEY = 'f1_show_labels';
 const RANKING_WINDOW_STORAGE_KEY = 'f1_ranking_window';
 const DEFAULT_RANKING_WINDOW = 25;
 
@@ -85,6 +86,7 @@ let estimateFuelOffsets: boolean = getSavedBool(FUEL_OFFSET_STORAGE_KEY, true);
 let excludeTraffic: boolean = getSavedBool(TRAFFIC_FILTER_STORAGE_KEY, true);
 let useTransitionDecay: boolean = getSavedBool(TRANSITION_DECAY_STORAGE_KEY, true);
 let useAgeCurve: boolean = getSavedBool(AGE_CURVE_STORAGE_KEY, true);
+let showLabels: boolean = getSavedBool(SHOW_LABELS_STORAGE_KEY, true);
 let rankingWindowSize: number = getSavedRankingWindow();
 let lastPerformances: Record<DriverId, (number | null)[]> | null = null;
 
@@ -746,6 +748,433 @@ function tooltipPlugin(opts: { driverIds: DriverId[] }) {
     };
 }
 
+// ------------------------------------------------------------------------------------------------
+// uPlot Custom Plugin for Automatic Driver Name Annotations
+// ------------------------------------------------------------------------------------------------
+interface LabelBox {
+    x0: number;
+    y0: number;
+    x1: number;
+    y1: number;
+}
+
+interface PlacedLabel {
+    text: string;
+    colour: string;
+    fontSize: number;
+    fontWeight: number;
+    box: LabelBox;
+    anchorX: number;
+    anchorY: number;
+    needsLeader: boolean;
+}
+
+function annotationsPlugin(opts: { driverIds: DriverId[] }) {
+    const boxesOverlap = (a: LabelBox, b: LabelBox, pad: number): boolean => {
+        return !(a.x1 + pad < b.x0 || b.x1 + pad < a.x0 || a.y1 + pad < b.y0 || b.y1 + pad < a.y0);
+    };
+
+    const segmentIntersectsBox = (
+        ax: number, ay: number, bx: number, by: number,
+        box: LabelBox, pad: number
+    ): boolean => {
+        const x0 = box.x0 - pad;
+        const y0 = box.y0 - pad;
+        const x1 = box.x1 + pad;
+        const y1 = box.y1 + pad;
+        if (Math.max(ax, bx) < x0 || Math.min(ax, bx) > x1) return false;
+        if (Math.max(ay, by) < y0 || Math.min(ay, by) > y1) return false;
+        if (Math.abs(bx - ax) < 1e-6) return true;
+        // Exact vertical overlap over the shared horizontal span [sx0, sx1]
+        const sx0 = Math.max(Math.min(ax, bx), x0);
+        const sx1 = Math.min(Math.max(ax, bx), x1);
+        const t0 = (sx0 - ax) / (bx - ax);
+        const t1 = (sx1 - ax) / (bx - ax);
+        const sy0 = ay + t0 * (by - ay);
+        const sy1 = ay + t1 * (by - ay);
+        return Math.max(sy0, sy1) >= y0 && Math.min(sy0, sy1) <= y1;
+    };
+
+    return {
+        hooks: {
+            draw: (u: any) => {
+                if (!showLabels) return;
+                const ctx: CanvasRenderingContext2D = u.ctx;
+                const bbox = u.bbox;
+                if (!bbox || bbox.width <= 0 || bbox.height <= 0) return;
+
+                const pxRatio = (typeof uPlot !== 'undefined' && uPlot.pxRatio) ? uPlot.pxRatio : (window.devicePixelRatio || 1);
+                const plotLeft = bbox.left;
+                const plotTop = bbox.top;
+                const plotRight = bbox.left + bbox.width;
+                const plotBottom = bbox.top + bbox.height;
+                const margin = 6 * pxRatio;
+                const labelPad = 6 * pxRatio;
+                const linePad = 4 * pxRatio;
+
+                // 1. Extract visible series polylines in canvas backing-store pixels
+                interface PolyPoint { rIdx: number; x: number; y: number; val: number; }
+                interface VisibleSeries {
+                    seriesIdx: number;
+                    dId: DriverId;
+                    colour: string;
+                    titles: number;
+                    wins: number;
+                    peakVal: number;
+                    pts: PolyPoint[];
+                }
+
+                const visibleList: VisibleSeries[] = [];
+                const surnameCount: Record<string, number> = {};
+
+                for (let sIdx = 1; sIdx < u.series.length; sIdx++) {
+                    if (!u.series[sIdx].show) continue;
+                    const dId = opts.driverIds[sIdx - 1];
+                    const dInfo = driversData[dId];
+                    if (!dInfo) continue;
+
+                    const yArr = u.data[sIdx];
+                    const pts: PolyPoint[] = [];
+                    let peakVal = -Infinity;
+                    for (let rIdx = 0; rIdx < yArr.length; rIdx++) {
+                        const val = yArr[rIdx];
+                        if (val != null && !isNaN(val)) {
+                            const x = u.valToPos(rIdx, 'x', true);
+                            const y = u.valToPos(val, 'y', true);
+                            if (x >= plotLeft - 1 && x <= plotRight + 1 && !isNaN(y)) {
+                                pts.push({ rIdx, x, y, val });
+                                if (val > peakVal) peakVal = val;
+                            }
+                        }
+                    }
+                    if (pts.length < 2) continue;
+
+                    surnameCount[dInfo.surname] = (surnameCount[dInfo.surname] || 0) + 1;
+                    visibleList.push({
+                        seriesIdx: sIdx,
+                        dId,
+                        colour: getDriverColour(dId),
+                        titles: dInfo.titles || 0,
+                        wins: dInfo.wins || 0,
+                        peakVal,
+                        pts,
+                    });
+                }
+
+                if (visibleList.length === 0) return;
+
+                // Helper to interpolate a polyline's canvas Y at a given x (returns null outside its span)
+                const interpYAtX = (pts: PolyPoint[], x: number): number | null => {
+                    if (x < pts[0].x || x > pts[pts.length - 1].x) return null;
+                    let lo = 0;
+                    let hi = pts.length - 1;
+                    while (lo + 1 < hi) {
+                        const mid = (lo + hi) >> 1;
+                        if (pts[mid].x <= x) lo = mid;
+                        else hi = mid;
+                    }
+                    const p0 = pts[lo], p1 = pts[hi];
+                    if (Math.abs(p1.x - p0.x) < 1e-6) return p0.y;
+                    const t = (x - p0.x) / (p1.x - p0.x);
+                    return p0.y + t * (p1.y - p0.y);
+                };
+
+                // Fast collision check against plot bounds, placed boxes, and ALL visible polylines
+                const placed: PlacedLabel[] = [];
+
+                const boxIsClear = (box: LabelBox): boolean => {
+                    if (box.x0 < plotLeft + margin || box.x1 > plotRight - margin) return false;
+                    if (box.y0 < plotTop + margin || box.y1 > plotBottom - margin) return false;
+                    for (let i = 0; i < placed.length; i++) {
+                        if (boxesOverlap(box, placed[i].box, labelPad)) return false;
+                    }
+                    for (let s = 0; s < visibleList.length; s++) {
+                        const pts = visibleList[s].pts;
+                        if (pts[pts.length - 1].x < box.x0 - linePad || pts[0].x > box.x1 + linePad) continue;
+                        // Binary search first point with x >= box.x0 - linePad
+                        let lo = 0, hi = pts.length - 1;
+                        const minX = box.x0 - linePad;
+                        const maxX = box.x1 + linePad;
+                        while (lo < hi) {
+                            const mid = (lo + hi) >> 1;
+                            if (pts[mid].x < minX) lo = mid + 1;
+                            else hi = mid;
+                        }
+                        const start = Math.max(0, lo - 1);
+                        for (let k = start; k < pts.length - 1; k++) {
+                            const p0 = pts[k], p1 = pts[k + 1];
+                            if (p0.x > maxX) break;
+                            if (segmentIntersectsBox(p0.x, p0.y, p1.x, p1.y, box, linePad)) {
+                                return false;
+                            }
+                        }
+                    }
+                    return true;
+                };
+
+                // Sort visible drivers by World Championships -> Career Wins -> Peak visible rating
+                visibleList.sort((a, b) => {
+                    if (b.titles !== a.titles) return b.titles - a.titles;
+                    if (b.wins !== a.wins) return b.wins - a.wins;
+                    return b.peakVal - a.peakVal;
+                });
+
+                const getLabelText = (dId: DriverId): string => {
+                    const dInfo = driversData[dId];
+                    if (!dInfo) return dId;
+                    return surnameCount[dInfo.surname] > 1
+                        ? `${dInfo.forename[0]}. ${dInfo.surname}`
+                        : dInfo.surname;
+                };
+
+                const measureBox = (text: string, fontSize: number, fontWeight: number, cx: number, cy: number): LabelBox => {
+                    ctx.font = `${fontWeight} ${fontSize}px Inter, sans-serif`;
+                    const w = ctx.measureText(text).width + 6 * pxRatio;
+                    const h = fontSize * 1.15;
+                    return { x0: cx - w / 2, y0: cy - h / 2, x1: cx + w / 2, y1: cy + h / 2 };
+                };
+
+                const placedDrivers = new Set<DriverId>();
+
+                // 2. Pass 1: Place hero labels cleanly above a driver's line whenever they are #1
+                for (const vs of visibleList) {
+                    const topIndices: { idx: number; gapToSecond: number }[] = [];
+                    for (let k = 0; k < vs.pts.length; k++) {
+                        const pt = vs.pts[k];
+                        let isTop = true;
+                        let minOtherY = Infinity;
+                        for (let o = 0; o < visibleList.length; o++) {
+                            const other = visibleList[o];
+                            if (other.dId === vs.dId) continue;
+                            const oy = interpYAtX(other.pts, pt.x);
+                            if (oy !== null) {
+                                if (oy <= pt.y + 1 * pxRatio) {
+                                    isTop = false;
+                                    break;
+                                }
+                                if (oy < minOtherY) minOtherY = oy;
+                            }
+                        }
+                        if (isTop) {
+                            topIndices.push({ idx: k, gapToSecond: minOtherY - pt.y });
+                        }
+                    }
+
+                    if (topIndices.length < 6) continue;
+
+                    // Group into contiguous #1 runs and find the longest/cleanest run
+                    const runs: { start: number; end: number; items: { idx: number; gapToSecond: number }[] }[] = [];
+                    let currRun: { idx: number; gapToSecond: number }[] = [topIndices[0]];
+                    for (let i = 1; i < topIndices.length; i++) {
+                        if (topIndices[i].idx <= topIndices[i - 1].idx + 3) {
+                            currRun.push(topIndices[i]);
+                        } else {
+                            runs.push({ start: currRun[0].idx, end: currRun[currRun.length - 1].idx, items: currRun });
+                            currRun = [topIndices[i]];
+                        }
+                    }
+                    runs.push({ start: currRun[0].idx, end: currRun[currRun.length - 1].idx, items: currRun });
+                    runs.sort((a, b) => b.items.length - a.items.length);
+
+                    const text = getLabelText(vs.dId);
+                    const heroSize = (vs.titles >= 2 || runs[0].items.length >= 25) ? 26 * pxRatio : 20 * pxRatio;
+                    const fontWeight = 700;
+
+                    let placedHere = false;
+                    for (const run of runs) {
+                        if (run.items.length < 4) continue;
+                        const midPos = Math.floor(run.items.length / 2);
+                        // Try center of run first, spiraling outward
+                        const order: number[] = [];
+                        for (let offset = 0; offset < run.items.length; offset += 2) {
+                            if (midPos + offset < run.items.length) order.push(midPos + offset);
+                            if (offset > 0 && midPos - offset >= 0) order.push(midPos - offset);
+                        }
+                        for (const pos of order) {
+                            const pt = vs.pts[run.items[pos].idx];
+                            const yOffsets = [16, 26, 38].map(v => v * pxRatio);
+                            for (const yOff of yOffsets) {
+                                const cy = pt.y - yOff - heroSize * 0.5;
+                                const box = measureBox(text, heroSize, fontWeight, pt.x, cy);
+                                if (boxIsClear(box)) {
+                                    placed.push({
+                                        text,
+                                        colour: vs.colour,
+                                        fontSize: heroSize,
+                                        fontWeight,
+                                        box,
+                                        anchorX: pt.x,
+                                        anchorY: pt.y,
+                                        needsLeader: false,
+                                    });
+                                    placedDrivers.add(vs.dId);
+                                    placedHere = true;
+                                    break;
+                                }
+                            }
+                            if (placedHere) break;
+                        }
+                        if (placedHere) break;
+                    }
+                }
+
+                // 3. Pass 2: Place remaining visible drivers (direct adjacent first, else nearby clear space + leader line)
+                const stdSize = 15 * pxRatio;
+                const stdWeight = 600;
+
+                for (const vs of visibleList) {
+                    if (placedDrivers.has(vs.dId)) continue;
+                    const text = getLabelText(vs.dId);
+
+                    // Score candidate anchor points along the curve by vertical clearance to nearest other visible line
+                    const step = Math.max(1, Math.floor(vs.pts.length / 40));
+                    const candidates: { pt: PolyPoint; clearance: number; bestDir: number }[] = [];
+                    for (let k = 0; k < vs.pts.length; k += step) {
+                        const pt = vs.pts[k];
+                        let aboveClear = pt.y - plotTop;
+                        let belowClear = plotBottom - pt.y;
+                        for (let o = 0; o < visibleList.length; o++) {
+                            const other = visibleList[o];
+                            if (other.dId === vs.dId) continue;
+                            const oy = interpYAtX(other.pts, pt.x);
+                            if (oy !== null) {
+                                if (oy < pt.y) aboveClear = Math.min(aboveClear, pt.y - oy);
+                                else belowClear = Math.min(belowClear, oy - pt.y);
+                            }
+                        }
+                        const clearance = Math.max(aboveClear, belowClear);
+                        const bestDir = aboveClear >= belowClear ? -1 : 1;
+                        candidates.push({ pt, clearance, bestDir });
+                    }
+                    candidates.sort((a, b) => b.clearance - a.clearance);
+
+                    // 2a: Try placing directly above or below the curve with no leader line
+                    let placedDirect = false;
+                    const directLimit = Math.min(candidates.length, 24);
+                    for (let c = 0; c < directLimit; c++) {
+                        const { pt, bestDir } = candidates[c];
+                        const dirs = [bestDir, -bestDir];
+                        for (const dir of dirs) {
+                            const cy = pt.y + dir * (11 * pxRatio + stdSize * 0.55);
+                            const box = measureBox(text, stdSize, stdWeight, pt.x, cy);
+                            if (boxIsClear(box)) {
+                                placed.push({
+                                    text,
+                                    colour: vs.colour,
+                                    fontSize: stdSize,
+                                    fontWeight: stdWeight,
+                                    box,
+                                    anchorX: pt.x,
+                                    anchorY: pt.y,
+                                    needsLeader: false,
+                                });
+                                placedDrivers.add(vs.dId);
+                                placedDirect = true;
+                                break;
+                            }
+                        }
+                        if (placedDirect) break;
+                    }
+                    if (placedDirect) continue;
+
+                    // 2b: Search nearby open whitespace and connect with a subtle leader line
+                    let bestPlacement: PlacedLabel | null = null;
+                    let bestDist = Infinity;
+                    const dySteps = [34, 56, 82, 112, 148].map(v => v * pxRatio);
+                    const dxSteps = [0, -45, 45, -95, 95].map(v => v * pxRatio);
+                    const leaderLimit = Math.min(candidates.length, 16);
+
+                    for (let c = 0; c < leaderLimit; c++) {
+                        const { pt, bestDir } = candidates[c];
+                        const dirs = [bestDir, -bestDir];
+                        for (const dyMag of dySteps) {
+                            if (dyMag >= bestDist) break;
+                            for (const dir of dirs) {
+                                for (const dx of dxSteps) {
+                                    const dist = Math.hypot(dx, dyMag);
+                                    if (dist >= bestDist) continue;
+                                    const cx = pt.x + dx;
+                                    const cy = pt.y + dir * dyMag;
+                                    const box = measureBox(text, stdSize, stdWeight, cx, cy);
+                                    if (!boxIsClear(box)) continue;
+
+                                    // Ensure the leader line does not cut through any existing label box
+                                    const lx = Math.max(box.x0, Math.min(pt.x, box.x1));
+                                    const ly = Math.max(box.y0, Math.min(pt.y, box.y1));
+                                    let leaderBlocked = false;
+                                    for (let p = 0; p < placed.length; p++) {
+                                        if (segmentIntersectsBox(pt.x, pt.y, lx, ly, placed[p].box, 2 * pxRatio)) {
+                                            leaderBlocked = true;
+                                            break;
+                                        }
+                                    }
+                                    if (leaderBlocked) continue;
+
+                                    bestDist = dist;
+                                    bestPlacement = {
+                                        text,
+                                        colour: vs.colour,
+                                        fontSize: stdSize,
+                                        fontWeight: stdWeight,
+                                        box,
+                                        anchorX: pt.x,
+                                        anchorY: pt.y,
+                                        needsLeader: true,
+                                    };
+                                }
+                            }
+                        }
+                    }
+
+                    if (bestPlacement) {
+                        placed.push(bestPlacement);
+                        placedDrivers.add(vs.dId);
+                    }
+                }
+
+                // 4. Render leader lines + labels onto the uPlot canvas
+                ctx.save();
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+
+                for (const lbl of placed) {
+                    if (lbl.needsLeader) {
+                        const lx = Math.max(lbl.box.x0, Math.min(lbl.anchorX, lbl.box.x1));
+                        const ly = Math.max(lbl.box.y0, Math.min(lbl.anchorY, lbl.box.y1));
+                        ctx.save();
+                        ctx.strokeStyle = lbl.colour;
+                        ctx.globalAlpha = 0.7;
+                        ctx.lineWidth = 1.5 * pxRatio;
+                        ctx.beginPath();
+                        ctx.moveTo(lbl.anchorX, lbl.anchorY);
+                        ctx.lineTo(lx, ly);
+                        ctx.stroke();
+
+                        ctx.fillStyle = lbl.colour;
+                        ctx.globalAlpha = 0.9;
+                        ctx.beginPath();
+                        ctx.arc(lbl.anchorX, lbl.anchorY, 3 * pxRatio, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.restore();
+                    }
+
+                    const cx = (lbl.box.x0 + lbl.box.x1) / 2;
+                    const cy = (lbl.box.y0 + lbl.box.y1) / 2;
+                    ctx.font = `${lbl.fontWeight} ${lbl.fontSize}px Inter, sans-serif`;
+                    ctx.lineJoin = 'round';
+                    ctx.lineWidth = 4 * pxRatio;
+                    ctx.strokeStyle = 'rgba(15, 23, 42, 0.92)';
+                    ctx.strokeText(lbl.text, cx, cy);
+                    ctx.fillStyle = lbl.colour;
+                    ctx.fillText(lbl.text, cx, cy);
+                }
+
+                ctx.restore();
+            }
+        }
+    };
+}
+
 type AlignedData = [
     xValues: number[],
     ...yValues: (number | null | undefined)[][],
@@ -855,6 +1284,7 @@ function updateChart() {
             series,
             plugins: [
                 tooltipPlugin({ driverIds: sortedDriverIds }),
+                annotationsPlugin({ driverIds: sortedDriverIds }),
             ],
         };
         chartInstance = new uPlot(opts, data, container);
@@ -994,6 +1424,18 @@ function setupUI() {
             useAgeCurve = ageCurveToggle.checked;
             localStorage.setItem(AGE_CURVE_STORAGE_KEY, String(useAgeCurve));
             startSimulationAnimation();
+        });
+    }
+
+    const showLabelsToggle = document.getElementById('toggle-show-labels') as HTMLInputElement | null;
+    if (showLabelsToggle) {
+        showLabelsToggle.checked = showLabels;
+        showLabelsToggle.addEventListener('change', () => {
+            showLabels = showLabelsToggle.checked;
+            localStorage.setItem(SHOW_LABELS_STORAGE_KEY, String(showLabels));
+            if (chartInstance) {
+                chartInstance.redraw(false);
+            }
         });
     }
 

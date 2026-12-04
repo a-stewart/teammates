@@ -8,10 +8,11 @@ console.log("Loading datasets...");
 const rounds = new CsvDB("formula_one_round", ["id", "season_id", "name"], ["id"]);
 const seasons = new CsvDB("formula_one_season", ["id", "year"], ["id"]);
 const sessions = new CsvDB("formula_one_session", ["id", "round_id", "type"], ["id"]);
-const sessionEntries = new CsvDB("formula_one_sessionentry", ["id", "session_id", "round_entry_id", "laps_completed", "time"], ["id"]);
+const sessionEntries = new CsvDB("formula_one_sessionentry", ["id", "session_id", "round_entry_id", "laps_completed", "time", "position"], ["id"]);
 const roundEntries = new CsvDB("formula_one_roundentry", ["id", "round_id", "team_driver_id"], ["id"]);
 const teamDrivers = new CsvDB("formula_one_teamdriver", ["id", "driver_id", "team_id"], ["id"]);
 const teams = new CsvDB("formula_one_team", ["id", "name"], ["id"]);
+const driverChampionships = new CsvDB("formula_one_driverchampionship", ["id", "driver_id", "position", "round_number", "session_number", "year"], ["id"]);
 const drivers = new CsvDB("formula_one_driver", ["id", "forename", "surname", "date_of_birth"], ["id"]);
 const laps = new CsvDB("formula_one_lap", ["session_entry_id", "number", "time", "position"], ["session_entry_id", "number"]);
 
@@ -19,7 +20,7 @@ console.log("Processing baseline lap comparisons per race...");
 const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
     enableFuelAdjustment: false,
     enableTrafficExclusion: false,
-}, teams);
+}, teams, driverChampionships);
 
 console.log("Processing refueling-era (1996-2009) fuel-adjusted lap comparisons...");
 const fuelComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {

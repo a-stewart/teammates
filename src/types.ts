@@ -14,6 +14,8 @@ export interface DriverData {
     forename: string;
     surname: string;
     birthYear?: number;
+    titles?: number;
+    wins?: number;
 }
 
 export type LapComparisons = Record<RaceId, Record<PairingKey, number[]>>;
@@ -35,6 +37,8 @@ declare global {
         forename: string;
         surname: string;
         birthYear?: number;
+        titles?: number;
+        wins?: number;
     }
 
     type LapComparisons = Record<RaceId, Record<PairingKey, number[]>>;
