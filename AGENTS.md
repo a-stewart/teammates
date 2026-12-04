@@ -42,7 +42,7 @@ There is no backend server and no JS bundler: `index.html` can be opened directl
 | `src/parser.ts` | Node-side CSV reader (`CsvDB`) and teammate comparison logic (`getLapComparisonsPerRace`). |
 | `src/buildData.ts` | Node-side data pipeline entrypoint; runs `parser.ts` against `src/f1db_csv/` and writes `src/lap_data.ts`. |
 | `src/lap_data.ts` | **Generated (~5 MB)** global data file (`var racesData`, `var driversData`, `var lapDataPerRace`). |
-| `src/f1db_csv/` | Raw Jolpi relational F1 CSV tables (source: `https://api.jolpi.ca/data/dumps/download/delayed/?dump_type=csv`). |
+| `src/f1db_csv/` | Raw Jolpi relational F1 CSV tables (see the download URL comment at the top of `src/buildData.ts`). |
 | `tsconfig.json` | Frontend TypeScript config (`module: "None"`, `outDir: "./dist"`). |
 | `tsconfig.node.json` | Node TypeScript config (`module: "CommonJS"`) used by `ts-node` for `build:data`. |
 
@@ -64,6 +64,11 @@ npm run build:data
 - **After editing `src/index.ts` or `src/style.scss`**: run `npm run build`.
 - **After editing `src/parser.ts`, `src/buildData.ts`, or updating CSVs in `src/f1db_csv/`**: run `npm run build:data` followed by `npm run build`.
 - **Verification**: There is currently no automated test suite. Always verify changes compile cleanly with `npm run build` (and `npm run build:data` if the data pipeline changed).
+
+### Updating F1 Data
+1. Download the latest CSV dump from the URL in the top comment of `src/buildData.ts`.
+2. Extract the `formula_one_*.csv` files into `src/f1db_csv/`, replacing the existing CSVs. Do not keep or commit the downloaded `.zip` archive in the repository (`*.zip` is gitignored).
+3. Run `npm run build:data` followed by `npm run build` to regenerate `src/lap_data.ts` and recompile `dist/`.
 
 ---
 
