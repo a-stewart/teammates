@@ -1,4 +1,4 @@
-import { getLapComparisonsPerRace, CsvDB } from './parser';
+import { getLapComparisonsPerRace, CsvDB, TRAFFIC_GAP_SECONDS } from './parser';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -12,15 +12,71 @@ const sessionEntries = new CsvDB("formula_one_sessionentry", ["id", "session_id"
 const roundEntries = new CsvDB("formula_one_roundentry", ["id", "round_id", "team_driver_id"], ["id"]);
 const teamDrivers = new CsvDB("formula_one_teamdriver", ["id", "driver_id", "team_id"], ["id"]);
 const drivers = new CsvDB("formula_one_driver", ["id", "forename", "surname"], ["id"]);
-const laps = new CsvDB("formula_one_lap", ["session_entry_id", "number", "time"], ["session_entry_id", "number"]);
+const laps = new CsvDB("formula_one_lap", ["session_entry_id", "number", "time", "position"], ["session_entry_id", "number"]);
 
-console.log("Processing lap comparisons per race...");
-const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps);
+console.log("Processing baseline lap comparisons per race...");
+const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
+    enableFuelAdjustment: false,
+    enableTrafficExclusion: false,
+});
+
+console.log("Processing refueling-era (1996-2009) fuel-adjusted lap comparisons...");
+const fuelComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
+    enableFuelAdjustment: true,
+    enableTrafficExclusion: false,
+});
+
+console.log(`Processing traffic-filtered (<${TRAFFIC_GAP_SECONDS}s) lap comparisons...`);
+const trafficComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
+    enableFuelAdjustment: false,
+    enableTrafficExclusion: true,
+    trafficGapSeconds: TRAFFIC_GAP_SECONDS,
+});
+
+console.log(`Processing fuel + traffic (<${TRAFFIC_GAP_SECONDS}s) lap comparisons...`);
+const fuelAndTrafficComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
+    enableFuelAdjustment: true,
+    enableTrafficExclusion: true,
+    trafficGapSeconds: TRAFFIC_GAP_SECONDS,
+});
+
+function getMedian(values: number[]): number {
+    if (values.length === 0) return 0;
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+}
+
+function compactMedians(
+    source: Record<string, Record<string, number[]>>,
+    minYear: number,
+    maxYear: number,
+): Record<string, Record<string, number[]>> {
+    const out: Record<string, Record<string, number[]>> = {};
+    for (const [raceId, pairings] of Object.entries(source)) {
+        const year = comparisons.racesData[raceId]?.year;
+        if (!year || year < minYear || year > maxYear) continue;
+        out[raceId] = {};
+        for (const [pairingKey, ratios] of Object.entries(pairings)) {
+            if (ratios.length > 0) {
+                out[raceId][pairingKey] = [getMedian(ratios)];
+            }
+        }
+    }
+    return out;
+}
+
+// Store precomputed medians for toggle variants to keep src/lap_data.ts compact
+const fuelAdjustedLapData = compactMedians(fuelComparisons.lapComparisons, 1996, 2009);
+const trafficFilteredLapData = compactMedians(trafficComparisons.lapComparisons, 1996, 9999);
+const fuelAndTrafficLapData = compactMedians(fuelAndTrafficComparisons.lapComparisons, 1996, 2009);
 
 const outputStr = `
 var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
 var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
 var lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
+var fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(fuelAdjustedLapData)};
+var trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(trafficFilteredLapData)};
+var fuelAndTrafficLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(fuelAndTrafficLapData)};
 var pre1996RaceData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.pre1996RaceData)};
 var pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.pre1996QualiData)};
 `;

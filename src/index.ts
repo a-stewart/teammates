@@ -4,11 +4,16 @@ declare const uPlot: any;
 // declare const racesData: Record<RaceId, RaceData>;
 // declare const driversData: Record<DriverId, DriverData>;
 // declare const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>>;
+// declare const fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>>;
+// declare const trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>>;
+// declare const fuelAndTrafficLapData: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const pre1996RaceData: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>>;
 
 type Pre1996Mode = 'none' | 'race' | 'quali';
 const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
+const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
+const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
 
 function getSavedPre1996Mode(): Pre1996Mode {
     const saved = localStorage.getItem(PRE1996_STORAGE_KEY);
@@ -18,7 +23,15 @@ function getSavedPre1996Mode(): Pre1996Mode {
     return 'none';
 }
 
+function getSavedBool(key: string, defaultValue: boolean): boolean {
+    const saved = localStorage.getItem(key);
+    if (saved === null) return defaultValue;
+    return saved !== 'false';
+}
+
 let pre1996Mode: Pre1996Mode = getSavedPre1996Mode();
+let estimateFuelOffsets: boolean = getSavedBool(FUEL_OFFSET_STORAGE_KEY, true);
+let excludeTraffic: boolean = getSavedBool(TRAFFIC_FILTER_STORAGE_KEY, true);
 
 function getMedian(values: number[]): number {
     if (values.length === 0) return 0;
@@ -73,7 +86,11 @@ const MISSED_RACE_DECAY = 0.6;
 const MISSED_RACE_THRESHOLD = 35;
 const MISSED_RACE_DECAY_MODE = false;
 
-function initDataStructures(mode: Pre1996Mode = pre1996Mode) {
+function initDataStructures(
+    mode: Pre1996Mode = pre1996Mode,
+    useFuelOffsets: boolean = estimateFuelOffsets,
+    useTrafficFilter: boolean = excludeTraffic,
+) {
     // Reset existing chart and simulation structures when (re)initializing
     if (chartInstance) {
         chartInstance.destroy();
@@ -99,42 +116,62 @@ function initDataStructures(mode: Pre1996Mode = pre1996Mode) {
     raceLabels = sortedRaces.map(r => `${r.year} ${r.name}`);
 
     // 2. Parse nodes and lap ratios
-    const sources: LapComparisons[] = [lapDataPerRace];
+    const ingestRace = (raceId: RaceId, pairings: Record<PairingKey, number[]>) => {
+        const raceIndex = raceIndexMap[raceId];
+        if (raceIndex === undefined) return;
+
+        const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
+
+        for (const [pairingStr, ratios] of Object.entries(pairings)) {
+            if (ratios.length === 0) continue;
+            const medianForPair = getMedian(ratios);
+            const [driverA, driverB] = pairingStr.split('_');
+
+            if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
+            driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
+
+            if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
+            driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
+        }
+
+        // Populate driverNodes
+        for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
+            if (!driverNodes[driverId]) driverNodes[driverId] = {};
+            driverNodes[driverId][raceIndex] = {
+                Y: 1.0,
+                teammates: tmRatios,
+                prevRaceIndex: null,
+                nextRaceIndex: null
+            };
+        }
+    };
+
     if (mode === 'race') {
-        sources.unshift(pre1996RaceData);
+        for (const [raceId, pairings] of Object.entries(pre1996RaceData)) {
+            ingestRace(raceId, pairings);
+        }
     } else if (mode === 'quali') {
-        sources.unshift(pre1996QualiData);
+        for (const [raceId, pairings] of Object.entries(pre1996QualiData)) {
+            ingestRace(raceId, pairings);
+        }
     }
 
-    for (const source of sources) {
-        for (const [raceId, pairings] of Object.entries(source)) {
-            const raceIndex = raceIndexMap[raceId];
-            if (raceIndex === undefined) continue;
-
-            const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
-
-            for (const [pairingStr, ratios] of Object.entries(pairings)) {
-                if (ratios.length === 0) continue;
-                const medianForPair = getMedian(ratios);
-                const [driverA, driverB] = pairingStr.split('_');
-
-                if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
-                driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
-
-                if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
-                driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
+    const post2009Source = useTrafficFilter ? trafficFilteredLapData : lapDataPerRace;
+    if (useFuelOffsets) {
+        // Use fuel-adjusted comparisons for 1996-2009 refueling era, standard/traffic-filtered for 2010+
+        const refuelingSource = useTrafficFilter ? fuelAndTrafficLapData : fuelAdjustedLapData;
+        for (const [raceId, pairings] of Object.entries(refuelingSource)) {
+            ingestRace(raceId, pairings);
+        }
+        for (const [raceId, pairings] of Object.entries(post2009Source)) {
+            const yr = racesData[raceId]?.year;
+            if (yr && yr >= 2010) {
+                ingestRace(raceId, pairings);
             }
-
-            // Populate driverNodes
-            for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
-                if (!driverNodes[driverId]) driverNodes[driverId] = {};
-                driverNodes[driverId][raceIndex] = {
-                    Y: 1.0,
-                    teammates: tmRatios,
-                    prevRaceIndex: null,
-                    nextRaceIndex: null
-                };
-            }
+        }
+    } else {
+        for (const [raceId, pairings] of Object.entries(post2009Source)) {
+            ingestRace(raceId, pairings);
         }
     }
 
@@ -568,14 +605,36 @@ function setupUI() {
             pre1996Mode = mode;
             localStorage.setItem(PRE1996_STORAGE_KEY, mode);
             syncPre1996Buttons();
-            initDataStructures(pre1996Mode);
+            initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
+            startSimulationAnimation();
+        });
+    }
+
+    const fuelToggle = document.getElementById('toggle-fuel-offsets') as HTMLInputElement | null;
+    if (fuelToggle) {
+        fuelToggle.checked = estimateFuelOffsets;
+        fuelToggle.addEventListener('change', () => {
+            estimateFuelOffsets = fuelToggle.checked;
+            localStorage.setItem(FUEL_OFFSET_STORAGE_KEY, String(estimateFuelOffsets));
+            initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
+            startSimulationAnimation();
+        });
+    }
+
+    const trafficToggle = document.getElementById('toggle-exclude-traffic') as HTMLInputElement | null;
+    if (trafficToggle) {
+        trafficToggle.checked = excludeTraffic;
+        trafficToggle.addEventListener('change', () => {
+            excludeTraffic = trafficToggle.checked;
+            localStorage.setItem(TRAFFIC_FILTER_STORAGE_KEY, String(excludeTraffic));
+            initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
             startSimulationAnimation();
         });
     }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    initDataStructures(pre1996Mode);
+    initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
     setupUI();
 
     // Initial run

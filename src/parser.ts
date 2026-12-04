@@ -94,6 +94,43 @@ export const MIN_COMPARABLE_LAPS = 15;
 // Maximum allowed qualifying lap-time ratio difference (7%, matching F1's 107% rule)
 export const MAX_QUALI_RATIO = 1.07;
 
+// Start/finish-line gap threshold (seconds) for excluding laps stuck in traffic/slipstream
+export const TRAFFIC_GAP_SECONDS = 0.5;
+
+export interface LapFilterOptions {
+    /** Adjust refueling-era (1996-2009) lap times for estimated remaining fuel load */
+    enableFuelAdjustment: boolean;
+    /** Exclude laps where a leading teammate (P1) leads the first non-teammate by > leadCapSeconds */
+    enableLeadExclusion: boolean;
+    /** Exclude laps where either teammate had an on-track position change (overtake/battle) */
+    enableOvertakeExclusion: boolean;
+    /** Exclude laps where either teammate is within trafficGapSeconds of the car directly ahead */
+    enableTrafficExclusion: boolean;
+    /** Fuel penalty as fraction of lap time per remaining lap of fuel (0.0008 = 0.08%/lap) */
+    fuelPenaltyPerLap: number;
+    /** Lead threshold in seconds over first non-teammate for lead exclusion */
+    leadCapSeconds: number;
+    /** Gap-ahead threshold in seconds for dirty-air/traffic exclusion */
+    trafficGapSeconds: number;
+}
+
+// Toggle individual experimental lap filters here (false = baseline behavior)
+export const DEFAULT_LAP_FILTER_OPTIONS: LapFilterOptions = {
+    enableFuelAdjustment: false,
+    enableLeadExclusion: false,
+    enableOvertakeExclusion: false,
+    enableTrafficExclusion: false,
+    fuelPenaltyPerLap: 0.0008,
+    leadCapSeconds: 10,
+    trafficGapSeconds: TRAFFIC_GAP_SECONDS,
+};
+
+function computeMedian(values: number[]): number {
+    if (values.length === 0) return NaN;
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+}
+
 // Rewritten to accept normalized Jolpi tables
 export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
@@ -103,8 +140,10 @@ export function getLapComparisonsPerRace(
     roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
     teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
     drivers: CsvDB<"id" | "forename" | "surname">,
-    laps: CsvDB<"session_entry_id" | "number" | "time">,
+    laps: CsvDB<"session_entry_id" | "number" | "time" | "position">,
+    options: Partial<LapFilterOptions> = {},
 ) {
+    const opts: LapFilterOptions = { ...DEFAULT_LAP_FILTER_OPTIONS, ...options };
     // 1. Build racesData (1991+) and driversData for frontend
     const racesData: Record<RaceId, RaceData> = {};
     for (const [roundId, round] of Object.entries(rounds.rows)) {
@@ -213,9 +252,180 @@ export function getLapComparisonsPerRace(
         }
     }
 
-    // Race sessions: Pre-1996 Option B (total race finish time) + 1996+ (lap-by-lap)
+    // Race sessions: Pre-1996 Option B (total race finish time) + 1996+ (lap-by-lap with optional filters)
+    const anyFilterEnabled =
+        opts.enableFuelAdjustment ||
+        opts.enableLeadExclusion ||
+        opts.enableOvertakeExclusion ||
+        opts.enableTrafficExclusion;
+
     for (const roundId of Object.keys(teamSessionEntriesMap)) {
         const year = racesData[roundId]?.year;
+
+        // Precompute per-race lap telemetry across all cars when any 1996+ filter is enabled
+        const allSeIds: string[] = [];
+        const seIdToTeam: Record<string, string> = {};
+        let raceMaxLaps = 0;
+
+        if (year && year >= 1996 && anyFilterEnabled) {
+            for (const teamId of Object.keys(teamSessionEntriesMap[roundId])) {
+                for (const seId of teamSessionEntriesMap[roundId][teamId]) {
+                    allSeIds.push(seId);
+                    seIdToTeam[seId] = teamId;
+                    const lc = driverLapsMap[seId] || 0;
+                    if (lc > raceMaxLaps) raceMaxLaps = lc;
+                }
+            }
+        }
+
+        const lapTimeMs: Record<string, number[]> = {};
+        const lapPos: Record<string, number[]> = {};
+        const cumTimeMs: Record<string, number[]> = {};
+        const posToSeByLap: Record<number, Record<number, string>> = {};
+        const pitSpikeLaps: Record<string, Set<number>> = {};
+        const stintEndLaps: Record<string, number[]> = {};
+
+        if (year && year >= 1996 && anyFilterEnabled && raceMaxLaps > 0) {
+            const timesPerLap: Record<number, number[]> = {};
+
+            for (const seId of allSeIds) {
+                const lc = driverLapsMap[seId] || 0;
+                const times: number[] = new Array(lc + 1).fill(NaN);
+                const poss: number[] = new Array(lc + 1).fill(NaN);
+                const cums: number[] = new Array(lc + 1).fill(NaN);
+                let cum = 0;
+                let cumValid = true;
+
+                for (let lap = 1; lap <= lc; lap++) {
+                    const row = laps.getRow([seId, String(lap)]);
+                    const t = row ? parseTimeToMs(row.time) : NaN;
+                    const p = row ? parseInt(row.position, 10) : NaN;
+                    times[lap] = t;
+                    poss[lap] = p;
+                    if (!isNaN(t) && t > 0) {
+                        if (cumValid) {
+                            cum += t;
+                            cums[lap] = cum;
+                        }
+                        if (!timesPerLap[lap]) timesPerLap[lap] = [];
+                        timesPerLap[lap].push(t);
+                    } else {
+                        cumValid = false;
+                    }
+                    if (!isNaN(p)) {
+                        if (!posToSeByLap[lap]) posToSeByLap[lap] = {};
+                        posToSeByLap[lap][p] = seId;
+                    }
+                }
+                lapTimeMs[seId] = times;
+                lapPos[seId] = poss;
+                cumTimeMs[seId] = cums;
+            }
+
+            // Compute field median lap time per lap to isolate individual pit stops from Safety Cars
+            const fieldMedianMs: number[] = new Array(raceMaxLaps + 1).fill(NaN);
+            for (let lap = 1; lap <= raceMaxLaps; lap++) {
+                if (timesPerLap[lap] && timesPerLap[lap].length > 0) {
+                    fieldMedianMs[lap] = computeMedian(timesPerLap[lap]);
+                }
+            }
+
+            // Detect pit stops per driver (merging adjacent in-lap/out-lap spikes)
+            for (const seId of allSeIds) {
+                const lc = driverLapsMap[seId] || 0;
+                const times = lapTimeMs[seId];
+                const spikes = new Set<number>();
+                const ends: number[] = [];
+
+                let lap = 2;
+                while (lap <= lc) {
+                    const diff = times[lap] - fieldMedianMs[lap];
+                    if (!isNaN(diff) && diff > 10000) {
+                        spikes.add(lap);
+                        ends.push(lap);
+                        // If the immediately following out-lap is also spiked (>6s), merge as one stop
+                        if (lap + 1 <= lc) {
+                            const nextDiff = times[lap + 1] - fieldMedianMs[lap + 1];
+                            if (!isNaN(nextDiff) && nextDiff > 6000) {
+                                spikes.add(lap + 1);
+                                lap += 2;
+                                continue;
+                            }
+                        }
+                    }
+                    lap++;
+                }
+
+                // Treat finish line as empty-tank stint end only if driver finished within 2 laps of winner
+                if (lc >= raceMaxLaps - 2) {
+                    if (ends.length === 0 || ends[ends.length - 1] < lc) {
+                        ends.push(lc);
+                    }
+                }
+                pitSpikeLaps[seId] = spikes;
+                stintEndLaps[seId] = ends;
+            }
+        }
+
+        const getStintEnd = (seId: string, lap: number): number | null => {
+            const ends = stintEndLaps[seId];
+            if (!ends) return null;
+            for (const endLap of ends) {
+                if (endLap >= lap) return endLap;
+            }
+            return null;
+        };
+
+        const hadOnTrackPositionChange = (seId: string, lap: number): boolean => {
+            if (lap <= 1) return false;
+            const prevPos = lapPos[seId]?.[lap - 1];
+            const currPos = lapPos[seId]?.[lap];
+            if (isNaN(prevPos) || isNaN(currPos) || prevPos === currPos) return false;
+            // Ignore if the driver themselves pitted on lap or lap-1
+            if (pitSpikeLaps[seId]?.has(lap) || pitSpikeLaps[seId]?.has(lap - 1)) return false;
+            // Check whether the car swapped with pitted on lap or lap-1
+            const swappedSe =
+                currPos < prevPos
+                    ? posToSeByLap[lap - 1]?.[currPos] // car we moved ahead of
+                    : posToSeByLap[lap]?.[prevPos];    // car that moved ahead of us
+            if (swappedSe && (pitSpikeLaps[swappedSe]?.has(lap) || pitSpikeLaps[swappedSe]?.has(lap - 1))) {
+                return false;
+            }
+            return true;
+        };
+
+        const isInTraffic = (seId: string, lap: number): boolean => {
+            const pos = lapPos[seId]?.[lap];
+            if (isNaN(pos) || pos <= 1) return false;
+            const aheadSe = posToSeByLap[lap]?.[pos - 1];
+            if (!aheadSe) return false;
+            const myCum = cumTimeMs[seId]?.[lap];
+            const aheadCum = cumTimeMs[aheadSe]?.[lap];
+            if (isNaN(myCum) || isNaN(aheadCum)) return false;
+            const gapMs = myCum - aheadCum;
+            return gapMs >= 0 && gapMs < opts.trafficGapSeconds * 1000;
+        };
+
+        const isCruisingInLead = (teamId: string, d1SeId: string, d2SeId: string, lap: number): boolean => {
+            const p1Se = posToSeByLap[lap]?.[1];
+            if (!p1Se || (p1Se !== d1SeId && p1Se !== d2SeId)) return false;
+            const p1Cum = cumTimeMs[p1Se]?.[lap];
+            if (isNaN(p1Cum)) return false;
+            // Find first car not on this team (covers both solo leads and 1-2 teammate parades)
+            const posMap = posToSeByLap[lap];
+            if (!posMap) return false;
+            for (let p = 2; p <= allSeIds.length + 2; p++) {
+                const otherSe = posMap[p];
+                if (!otherSe) continue;
+                if (seIdToTeam[otherSe] !== teamId) {
+                    const otherCum = cumTimeMs[otherSe]?.[lap];
+                    if (isNaN(otherCum)) return false;
+                    return (otherCum - p1Cum) > opts.leadCapSeconds * 1000;
+                }
+            }
+            return false;
+        };
+
         for (const teamId of Object.keys(teamSessionEntriesMap[roundId])) {
             const seIds = teamSessionEntriesMap[roundId][teamId];
             if (seIds.length < 2) continue; // Needs at least 2 drivers (teammates)
@@ -245,18 +455,52 @@ export function getLapComparisonsPerRace(
 
                     if (isNaN(comparableLaps) || comparableLaps < MIN_COMPARABLE_LAPS) continue;
 
-                    if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
-                    if (!lapComparisons[roundId][pairingKey]) lapComparisons[roundId][pairingKey] = [];
-
-                    const ratios = lapComparisons[roundId][pairingKey];
+                    const ratios: number[] = [];
 
                     for (let lap = 1; lap <= comparableLaps; lap++) {
-                        const timeA = parseTimeToMs(laps.getValue([d1SeId, String(lap)], "time"));
-                        const timeB = parseTimeToMs(laps.getValue([d2SeId, String(lap)], "time"));
+                        let timeA = anyFilterEnabled
+                            ? lapTimeMs[d1SeId]?.[lap]
+                            : parseTimeToMs(laps.getValue([d1SeId, String(lap)], "time"));
+                        let timeB = anyFilterEnabled
+                            ? lapTimeMs[d2SeId]?.[lap]
+                            : parseTimeToMs(laps.getValue([d2SeId, String(lap)], "time"));
 
-                        if (timeA && timeB && !isNaN(timeA) && !isNaN(timeB) && timeB !== 0) {
-                            ratios.push(timeA / timeB);
+                        if (!timeA || !timeB || isNaN(timeA) || isNaN(timeB) || timeB === 0) continue;
+
+                        if (opts.enableLeadExclusion && isCruisingInLead(teamId, d1SeId, d2SeId, lap)) {
+                            continue;
                         }
+                        if (
+                            opts.enableOvertakeExclusion &&
+                            (hadOnTrackPositionChange(d1SeId, lap) || hadOnTrackPositionChange(d2SeId, lap))
+                        ) {
+                            continue;
+                        }
+                        if (
+                            opts.enableTrafficExclusion &&
+                            (isInTraffic(d1SeId, lap) || isInTraffic(d2SeId, lap))
+                        ) {
+                            continue;
+                        }
+                        if (opts.enableFuelAdjustment && year && year <= 2009) {
+                            // Exclude pit-stop spike laps themselves when fuel-adjusting
+                            if (pitSpikeLaps[d1SeId]?.has(lap) || pitSpikeLaps[d2SeId]?.has(lap)) continue;
+                            const endA = getStintEnd(d1SeId, lap);
+                            const endB = getStintEnd(d2SeId, lap);
+                            if (endA !== null && endB !== null) {
+                                const remA = Math.max(0, endA - lap);
+                                const remB = Math.max(0, endB - lap);
+                                timeA = timeA / (1 + opts.fuelPenaltyPerLap * remA);
+                                timeB = timeB / (1 + opts.fuelPenaltyPerLap * remB);
+                            }
+                        }
+
+                        ratios.push(timeA / timeB);
+                    }
+
+                    if (ratios.length >= MIN_COMPARABLE_LAPS) {
+                        if (!lapComparisons[roundId]) lapComparisons[roundId] = {};
+                        lapComparisons[roundId][pairingKey] = ratios;
                     }
                 }
             }

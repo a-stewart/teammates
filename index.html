@@ -285,6 +285,21 @@
                         <button type="button" data-mode="quali" role="radio" aria-checked="false">Qualifying Times (capped at 7%)</button>
                     </div>
                 </div>
+                <div style="display: flex; flex-direction: column; align-items: center; gap: 0.5rem;">
+                    <span style="color: #60a5fa; font-weight: 600;">Lap Filters</span>
+                    <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center;">
+                        <label class="checkbox-toggle" for="toggle-fuel-offsets"
+                            title="Adjusts 1996–2009 refueling-era lap times for estimated remaining fuel load based on inferred pit-stop stints (~0.08%/lap).">
+                            <input type="checkbox" id="toggle-fuel-offsets" checked>
+                            <span>Estimate Fuel Offsets</span>
+                        </label>
+                        <label class="checkbox-toggle" for="toggle-exclude-traffic"
+                            title="Excludes laps where either teammate crosses the start/finish line within 0.5s of the car directly ahead (slipstream / stuck in traffic).">
+                            <input type="checkbox" id="toggle-exclude-traffic" checked>
+                            <span>Exclude Traffic (&lt;0.5s)</span>
+                        </label>
+                    </div>
+                </div>
             </div>
 
             <!-- Wide Chart.js Container -->
