@@ -147,6 +147,16 @@ header {
         color: $text-primary;
         font-weight: 600;
     }
+
+    a {
+        color: #60a5fa;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+
+        &:hover {
+            color: #93c5fd;
+        }
+    }
 }
 
 .methodology-caveats {
@@ -160,6 +170,16 @@ header {
     strong {
         color: $text-primary;
         font-weight: 600;
+    }
+
+    a {
+        color: #60a5fa;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+
+        &:hover {
+            color: #93c5fd;
+        }
     }
 }
 
