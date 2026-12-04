@@ -10,16 +10,25 @@ declare const uPlot: any;
 // declare const pre1996RaceData: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>>;
 
-type Pre1996Mode = 'none' | 'race' | 'quali';
+type Pre1996Mode = 'none' | 'combined' | 'race' | 'quali';
 const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
 const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
 const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
 const RANKING_WINDOW_STORAGE_KEY = 'f1_ranking_window';
 const DEFAULT_RANKING_WINDOW = 20;
 
+// Combined Pre-1996 calibration constants:
+// Scales 1994-1995 qualifying gaps to match 1996-1998 race-pace spread, blends with
+// 1991-1995 race finish times when both exist, rejects >4% raw quali outliers, and caps
+// the resulting per-race delta at ±1.0% (Huber soft-cap also applies during relaxation).
+const PRE1996_QUALI_SCALE = 0.45;
+const PRE1996_QUALI_MAX_RAW = 0.04;
+const PRE1996_MAX_DELTA = 0.01;
+const PRE1996_RACE_BLEND_WEIGHT = 0.5;
+
 function getSavedPre1996Mode(): Pre1996Mode {
     const saved = localStorage.getItem(PRE1996_STORAGE_KEY);
-    if (saved === 'race' || saved === 'quali' || saved === 'none') {
+    if (saved === 'combined' || saved === 'race' || saved === 'quali' || saved === 'none') {
         return saved;
     }
     return 'none';
@@ -114,7 +123,7 @@ function initDataStructures(
     driverIdList = [];
 
     // 1. Filter and Sort Races
-    const minYear = mode === 'race' ? 1991 : mode === 'quali' ? 1994 : 1996;
+    const minYear = (mode === 'race' || mode === 'combined') ? 1991 : mode === 'quali' ? 1994 : 1996;
     sortedRaces = Object.values(racesData)
         .filter(r => r.year >= minYear)
         .sort((a, b) => {
@@ -156,7 +165,49 @@ function initDataStructures(
         }
     };
 
-    if (mode === 'race') {
+    if (mode === 'combined') {
+        const pre96RaceIds = new Set<string>([
+            ...Object.keys(pre1996RaceData),
+            ...Object.keys(pre1996QualiData),
+        ]);
+        for (const raceId of pre96RaceIds) {
+            const rPairs = pre1996RaceData[raceId] || {};
+            const qPairs = pre1996QualiData[raceId] || {};
+            const pairingKeys = new Set<string>([...Object.keys(rPairs), ...Object.keys(qPairs)]);
+            const combinedPairings: Record<PairingKey, number[]> = {};
+
+            for (const key of pairingKeys) {
+                let rLog: number | null = null;
+                let qLog: number | null = null;
+
+                if (rPairs[key] && rPairs[key].length > 0) {
+                    const rMed = getMedian(rPairs[key]);
+                    if (rMed > 0) rLog = Math.log(rMed);
+                }
+                if (qPairs[key] && qPairs[key].length > 0) {
+                    const qMed = getMedian(qPairs[key]);
+                    if (qMed > 0 && Math.abs(Math.log(qMed)) <= PRE1996_QUALI_MAX_RAW) {
+                        qLog = Math.log(qMed) * PRE1996_QUALI_SCALE;
+                    }
+                }
+
+                let combLog: number | null = null;
+                if (rLog !== null && qLog !== null) {
+                    combLog = PRE1996_RACE_BLEND_WEIGHT * rLog + (1 - PRE1996_RACE_BLEND_WEIGHT) * qLog;
+                } else if (rLog !== null) {
+                    combLog = rLog;
+                } else if (qLog !== null) {
+                    combLog = qLog;
+                }
+
+                if (combLog !== null) {
+                    const clampedLog = Math.max(-PRE1996_MAX_DELTA, Math.min(PRE1996_MAX_DELTA, combLog));
+                    combinedPairings[key] = [Math.exp(clampedLog)];
+                }
+            }
+            ingestRace(raceId, combinedPairings);
+        }
+    } else if (mode === 'race') {
         for (const [raceId, pairings] of Object.entries(pre1996RaceData)) {
             ingestRace(raceId, pairings);
         }
