@@ -3,6 +3,7 @@ declare const uPlot: any;
 // AI - never try and define the below variables, you will crash the IDE.
 // declare const racesData: Record<RaceId, RaceData>;
 // declare const driversData: Record<DriverId, DriverData>;
+// declare const raceEntrants: Record<RaceId, DriverId[]>;
 // declare const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>>;
@@ -70,6 +71,7 @@ interface SimNode {
 }
 
 let driverNodes: Record<DriverId, Record<number, SimNode>> = {};
+let driverRacedIndices: Record<DriverId, number[]> = {};
 let raceNodes: SimNode[][] = [];
 let sortedRaces: RaceData[] = [];
 let raceIndexMap: Record<RaceId, number> = {};
@@ -122,6 +124,38 @@ FIXED_COLOURS.set(driverId('Alain', 'Prost'), '#f43f5e');
 FIXED_COLOURS.set(driverId('Nigel', 'Mansell'), '#38bdf8');
 FIXED_COLOURS.set(driverId('Nelson', 'Piquet'), '#fb923c');
 
+function getDriverColour(dId: DriverId): string {
+    const h = (parseInt(dId, 10) * 137.5) % 360;
+    return FIXED_COLOURS.get(dId) ?? `hsl(${h}, 70%, 65%)`;
+}
+
+function getDriverRatingAtRace(dId: DriverId, raceIdx: number): { rating: number; carriedForward: boolean } | null {
+    const nodesByRace = driverNodes[dId];
+    if (!nodesByRace) return null;
+    if (nodesByRace[raceIdx]) {
+        return { rating: 100 * (1 - nodesByRace[raceIdx].Y), carriedForward: false };
+    }
+    const indices = driverRacedIndices[dId];
+    if (!indices || indices.length === 0) return null;
+    // Binary search for the most recent previous race index where this driver has a rating
+    let lo = 0;
+    let hi = indices.length - 1;
+    let prevIdx = -1;
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (indices[mid] < raceIdx) {
+            prevIdx = indices[mid];
+            lo = mid + 1;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if (prevIdx !== -1 && nodesByRace[prevIdx]) {
+        return { rating: 100 * (1 - nodesByRace[prevIdx].Y), carriedForward: true };
+    }
+    return null;
+}
+
 const MISSED_RACE_DECAY = 0.6;
 const MISSED_RACE_THRESHOLD = 35;
 const MISSED_RACE_DECAY_MODE = false;
@@ -137,6 +171,7 @@ function initDataStructures(
         chartInstance = null;
     }
     driverNodes = {};
+    driverRacedIndices = {};
     raceNodes = [];
     sortedRaces = [];
     raceIndexMap = {};
@@ -328,6 +363,7 @@ function initDataStructures(
     raceNodes = Array.from({ length: sortedRaces.length }, () => []);
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         const racedIndices = Object.keys(nodesByRace).map(Number).sort((a, b) => a - b);
+        driverRacedIndices[driverId] = racedIndices;
         for (let i = 0; i < racedIndices.length; i++) {
             const idx = racedIndices[i];
             const node = nodesByRace[idx];
@@ -503,11 +539,56 @@ function tooltipPlugin(opts: { driverIds: DriverId[] }) {
                             </div>`;
                         }
                     }
+                } else {
+                    // Hovering on open chart space: show complete ranked grid ratings for this race
+                    const entrantSet = new Set<DriverId>(raceEntrants[race.raceId] || []);
+                    for (const dId of Object.keys(driverNodes)) {
+                        if (driverNodes[dId][idx]) {
+                            entrantSet.add(dId);
+                        }
+                    }
+
+                    const raceRatings: { dId: DriverId; rating: number }[] = [];
+                    for (const dId of entrantSet) {
+                        const res = getDriverRatingAtRace(dId, idx);
+                        if (res !== null) {
+                            raceRatings.push({ dId, rating: res.rating });
+                        }
+                    }
+                    raceRatings.sort((a, b) => b.rating - a.rating);
+
+                    for (let r = 0; r < raceRatings.length; r++) {
+                        const entry = raceRatings[r];
+                        const dInfo = driversData[entry.dId];
+                        const colour = getDriverColour(entry.dId);
+                        const sign = entry.rating > 0 ? '+' : '';
+                        html += `<div class="u-tooltip-row u-tooltip-grid-row">
+                            <span class="u-tooltip-driver">
+                                <span class="u-tooltip-rank">${r + 1}.</span>
+                                <span class="u-tooltip-dot" style="background:${colour}"></span>
+                                <span>${dInfo?.forename} ${dInfo?.surname}</span>
+                            </span>
+                            <span class="u-tooltip-value">${sign}${entry.rating.toFixed(2)}%</span>
+                        </div>`;
+                    }
                 }
+
                 tooltip.innerHTML = html;
-                tooltip.style.left = (left + 20) + "px";
-                tooltip.style.top = (top + 20) + "px";
                 tooltip.style.display = "block";
+
+                const pad = 16;
+                const overW = u.over.clientWidth || 0;
+                const overH = u.over.clientHeight || 0;
+                let posLeft = left + pad;
+                if (overW > 0 && posLeft + tooltip.offsetWidth + 8 > overW) {
+                    posLeft = Math.max(8, left - tooltip.offsetWidth - pad);
+                }
+                let posTop = top + pad;
+                if (overH > 0 && posTop + tooltip.offsetHeight + 8 > overH) {
+                    posTop = Math.max(8, overH - tooltip.offsetHeight - 8);
+                }
+                tooltip.style.left = posLeft + "px";
+                tooltip.style.top = posTop + "px";
             },
             setSeries: (u: any, seriesIdx: number | null, data: {show?: boolean, focus?: boolean}) => {
                 if (!seriesIdx) return;
@@ -597,10 +678,9 @@ function updateChart() {
             {},
             ...sortedDriverIds.map(driverId => {
                 const dInfo = driversData[driverId];
-                const h = (parseInt(driverId) * 137.5) % 360;
                 return {
                     label: dInfo ? `${dInfo.forename[0]}. ${dInfo.surname}` : driverId,
-                    stroke: FIXED_COLOURS.get(driverId) ?? `hsl(${h}, 70%, 65%)`,
+                    stroke: getDriverColour(driverId),
                     // width: 2,
                     spanGaps: true,
                     show: isVisible(driverId)

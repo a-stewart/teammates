@@ -204,6 +204,7 @@ export function getLapComparisonsPerRace(
 
     // 3. Map teams/drivers for each SessionEntry
     const teamSessionEntriesMap: Record<string, Record<string, string[]>> = {};
+    const raceEntrantsSets: Record<RaceId, Set<DriverId>> = {};
     const driverLapsMap: Record<string, number> = {};
     const seIdToDriver: Record<string, string> = {};
     // For pre-1996 qualifying: roundId -> teamId -> driverId -> best quali lap time (ms)
@@ -227,8 +228,10 @@ export function getLapComparisonsPerRace(
         if (isRace) {
             if (!teamSessionEntriesMap[roundId]) teamSessionEntriesMap[roundId] = {};
             if (!teamSessionEntriesMap[roundId][teamId]) teamSessionEntriesMap[roundId][teamId] = [];
+            if (!raceEntrantsSets[roundId]) raceEntrantsSets[roundId] = new Set();
 
             teamSessionEntriesMap[roundId][teamId].push(seId);
+            raceEntrantsSets[roundId].add(driverId);
             seIdToDriver[seId] = driverId;
             driverLapsMap[seId] = parseInt(se.laps_completed, 10) || 0;
         } else if (isQuali) {
@@ -531,5 +534,10 @@ export function getLapComparisonsPerRace(
         }
     }
 
-    return { racesData, driversData, lapComparisons, pre1996RaceData, pre1996QualiData };
+    const raceEntrants: Record<RaceId, DriverId[]> = {};
+    for (const [roundId, driverSet] of Object.entries(raceEntrantsSets)) {
+        raceEntrants[roundId] = Array.from(driverSet);
+    }
+
+    return { racesData, driversData, raceEntrants, lapComparisons, pre1996RaceData, pre1996QualiData };
 }

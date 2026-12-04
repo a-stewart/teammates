@@ -73,6 +73,7 @@ const fuelAndTrafficLapData = compactMedians(fuelAndTrafficComparisons.lapCompar
 const outputStr = `
 var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
 var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
+var raceEntrants: Record<RaceId, DriverId[]> = ${JSON.stringify(comparisons.raceEntrants)};
 var lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
 var fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(fuelAdjustedLapData)};
 var trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(trafficFilteredLapData)};
