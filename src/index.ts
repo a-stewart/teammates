@@ -14,6 +14,8 @@ type Pre1996Mode = 'none' | 'race' | 'quali';
 const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
 const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
 const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
+const RANKING_WINDOW_STORAGE_KEY = 'f1_ranking_window';
+const DEFAULT_RANKING_WINDOW = 20;
 
 function getSavedPre1996Mode(): Pre1996Mode {
     const saved = localStorage.getItem(PRE1996_STORAGE_KEY);
@@ -29,9 +31,17 @@ function getSavedBool(key: string, defaultValue: boolean): boolean {
     return saved !== 'false';
 }
 
+function getSavedRankingWindow(): number {
+    const saved = parseInt(localStorage.getItem(RANKING_WINDOW_STORAGE_KEY) || '', 10);
+    if (!isNaN(saved) && saved >= 1) return saved;
+    return DEFAULT_RANKING_WINDOW;
+}
+
 let pre1996Mode: Pre1996Mode = getSavedPre1996Mode();
 let estimateFuelOffsets: boolean = getSavedBool(FUEL_OFFSET_STORAGE_KEY, true);
 let excludeTraffic: boolean = getSavedBool(TRAFFIC_FILTER_STORAGE_KEY, true);
+let rankingWindowSize: number = getSavedRankingWindow();
+let lastPerformances: Record<DriverId, (number | null)[]> | null = null;
 
 function getMedian(values: number[]): number {
     if (values.length === 0) return 0;
@@ -443,15 +453,36 @@ type AlignedData = [
 
 
 function updateRanking(performances: Record<DriverId, (number | null)[]>) {
+    lastPerformances = performances;
     const sortedDriverIds = Object.keys(performances);
     const rankings = sortedDriverIds.map(dId => {
         const perfArray = performances[dId].filter(v => v !== null) as number[];
-        const peak = perfArray.length > 0 ? Math.max(...perfArray) : -Infinity;
+        let peak = -Infinity;
+        if (perfArray.length > 0) {
+            const w = Math.min(rankingWindowSize, perfArray.length);
+            let windowSum = 0;
+            for (let i = 0; i < w; i++) {
+                windowSum += perfArray[i];
+            }
+            peak = windowSum / w;
+            for (let i = w; i < perfArray.length; i++) {
+                windowSum += perfArray[i] - perfArray[i - w];
+                const avg = windowSum / w;
+                if (avg > peak) peak = avg;
+            }
+        }
         return { id: dId, peak };
     });
 
     // Sort by peak (higher is better)
     rankings.sort((a, b) => b.peak - a.peak);
+
+    const metricHeader = document.getElementById('ranking-metric-header');
+    if (metricHeader) {
+        metricHeader.textContent = rankingWindowSize === 1
+            ? 'Peak Performance (%)'
+            : `Peak ${rankingWindowSize}-Race Avg (%)`;
+    }
 
     const tbody = document.querySelector('#ranking-table tbody');
     if (!tbody) return;
@@ -644,6 +675,34 @@ function setupUI() {
             localStorage.setItem(TRAFFIC_FILTER_STORAGE_KEY, String(excludeTraffic));
             initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
             startSimulationAnimation();
+        });
+    }
+
+    const rankRange = document.getElementById('ranking-window') as HTMLInputElement | null;
+    const rankLabel = document.getElementById('label-ranking-window') as HTMLInputElement | null;
+    if (rankRange && rankLabel) {
+        const applyRankingWindow = (val: number) => {
+            const clamped = Math.max(1, Math.round(val));
+            rankingWindowSize = clamped;
+            rankRange.value = String(Math.min(parseInt(rankRange.max, 10) || 60, clamped));
+            rankLabel.value = String(clamped);
+            localStorage.setItem(RANKING_WINDOW_STORAGE_KEY, String(clamped));
+            if (lastPerformances) {
+                updateRanking(lastPerformances);
+            }
+        };
+
+        rankRange.value = String(Math.min(parseInt(rankRange.max, 10) || 60, rankingWindowSize));
+        rankLabel.value = String(rankingWindowSize);
+
+        rankRange.addEventListener('input', () => {
+            const val = parseInt(rankRange.value, 10);
+            if (!isNaN(val) && val >= 1) applyRankingWindow(val);
+        });
+
+        rankLabel.addEventListener('input', () => {
+            const val = parseInt(rankLabel.value, 10);
+            if (!isNaN(val) && val >= 1) applyRankingWindow(val);
         });
     }
 }

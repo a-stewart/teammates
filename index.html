@@ -310,14 +310,23 @@
 
             <section class="ranking-section"
                 style="background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 16px; padding: 1.5rem; margin-bottom: 2rem;">
-                <h2>Peak Performance Ranking</h2>
+                <div class="ranking-header">
+                    <h2>Peak Performance Ranking</h2>
+                    <div class="ranking-window-control"
+                        title="Ranks drivers by their highest rolling average over N consecutive compared races (1 = single-race peak).">
+                        <label for="ranking-window">Peak Window:</label>
+                        <input type="range" id="ranking-window" min="1" max="60" step="1" value="20">
+                        <input type="number" id="label-ranking-window" min="1" max="200" step="1" value="20">
+                        <span>races</span>
+                    </div>
+                </div>
                 <div id="ranking-container">
                     <table id="ranking-table">
                         <thead>
                             <tr>
                                 <th>Rank</th>
                                 <th>Driver</th>
-                                <th>Peak Performance (%)</th>
+                                <th id="ranking-metric-header">Peak 20-Race Avg (%)</th>
                             </tr>
                         </thead>
                         <tbody>
