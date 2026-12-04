@@ -4,6 +4,7 @@ declare const uPlot: any;
 // declare const racesData: Record<RaceId, RaceData>;
 // declare const driversData: Record<DriverId, DriverData>;
 // declare const raceEntrants: Record<RaceId, DriverId[]>;
+// declare const driverTeamTyrePerRace: Record<RaceId, Record<DriverId, string>>;
 // declare const lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>>;
 // declare const trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>>;
@@ -15,8 +16,40 @@ type Pre1996Mode = 'none' | 'combined' | 'race' | 'quali';
 const PRE1996_STORAGE_KEY = 'f1_pre1996_mode';
 const FUEL_OFFSET_STORAGE_KEY = 'f1_fuel_offsets';
 const TRAFFIC_FILTER_STORAGE_KEY = 'f1_exclude_traffic';
+const TRANSITION_DECAY_STORAGE_KEY = 'f1_transition_decay';
+const AGE_CURVE_STORAGE_KEY = 'f1_age_curve';
 const RANKING_WINDOW_STORAGE_KEY = 'f1_ranking_window';
 const DEFAULT_RANKING_WINDOW = 25;
+
+// Subtle Bayesian shrinkage prior weight toward 0% (X = 0) to damp short-career / low-sample spikes
+// without over-shrinking thin pre-1994 chains (like 1988-1993 Prost/Senna)
+const BAYESIAN_PRIOR_WEIGHT = 0.02;
+
+// Transition penalties expressed as equivalent missed races (used when Transition Decay is enabled).
+// Team, tyre, and season changes compound; major rule changes negate team/tyre changes.
+const TEAM_CHANGE = 10;   // Consider a change in team the same as missing 10 races
+const TYRE_CHANGE = 8;    // Consider a change in tyre manufacturer the same as missing 8 races
+const SEASON_CHANGE = 3;  // Small per-season penalty to keep transitive era links strong
+const MAX_MISSED_RACES_PER_YEAR = 10; // Cap missed-race penalty at 10 per missed year (same as a team change)
+const RULE_CHANGES: Record<number, number> = {
+    1998: 10, // Grooved tyres & narrow track
+    2009: 15, // Slick tyres, major aero reset, and KERS
+    2014: 20, // Start of turbo-hybrid era
+    2022: 12, // Start of ground-effect era
+    2026: 12, // End of ground-effect / active aero & new PU era
+};
+const TRANSITION_DECAY_BASE = 0.90; // Each effective missed race scales continuity by 0.90^n
+
+// Empirical F1 age & rookie curve parameters (measured across 1996-2026 within-driver seasons):
+// Teen/young ramp-up below age 24, flat prime ages 24-30, gradual decline past age 30.
+const AGE_PRIME_START = 24;
+const AGE_PRIME_END = 30;
+const AGE_MAX_DECLINE_AGE = 38;
+const AGE_RAMP_SLOPE = 0.0004;     // +0.04% slower per year under age 24
+const AGE_DECLINE_SLOPE = 0.0003;  // +0.03% slower per year over age 30 (capped at age 38 -> +0.24%)
+const ROOKIE_RACES_EDGE = 18;      // First N compared races get softer continuity
+const VETERAN_AGE_EDGE = 35;       // Age >= 35 gets softer continuity
+const AGE_EDGE_CONTINUITY_FACTOR = 0.5;
 
 // Combined Pre-1996 calibration constants:
 // Scales 1994-1995 qualifying gaps to match 1996-1998 race-pace spread, blends with
@@ -50,6 +83,8 @@ function getSavedRankingWindow(): number {
 let pre1996Mode: Pre1996Mode = getSavedPre1996Mode();
 let estimateFuelOffsets: boolean = getSavedBool(FUEL_OFFSET_STORAGE_KEY, true);
 let excludeTraffic: boolean = getSavedBool(TRAFFIC_FILTER_STORAGE_KEY, true);
+let useTransitionDecay: boolean = getSavedBool(TRANSITION_DECAY_STORAGE_KEY, true);
+let useAgeCurve: boolean = getSavedBool(AGE_CURVE_STORAGE_KEY, true);
 let rankingWindowSize: number = getSavedRankingWindow();
 let lastPerformances: Record<DriverId, (number | null)[]> | null = null;
 
@@ -64,10 +99,18 @@ function getMedian(values: number[]): number {
 // Force Directed Simulation Globals
 // ------------------------------------------------------------------------------------------------
 interface SimNode {
-    Y: number;
-    teammates: { tmId: DriverId, ratio: number }[]; // ratio = driver time / teammate time
+    X: number; // log(Y): 0 = baseline, negative = faster, positive = slower
+    teammates: { tmId: DriverId, ratio: number, logRatio: number }[]; // ratio = driver time / teammate time
     prevRaceIndex: number | null;
     nextRaceIndex: number | null;
+    prevBaseFactor: number;
+    nextBaseFactor: number;
+    prevTransitionFactor: number;
+    nextTransitionFactor: number;
+    prevAgeDelta: number;      // expected X(curr) - X(prev) from empirical age curve
+    nextAgeDelta: number;      // expected X(curr) - X(next) from empirical age curve
+    prevAgeEdgeFactor: number; // looser continuity during rookie/veteran edge phases
+    nextAgeEdgeFactor: number;
 }
 
 let driverNodes: Record<DriverId, Record<number, SimNode>> = {};
@@ -129,11 +172,32 @@ function getDriverColour(dId: DriverId): string {
     return FIXED_COLOURS.get(dId) ?? `hsl(${h}, 70%, 65%)`;
 }
 
+function xToPerfPct(x: number): number {
+    return 100 * (1 - Math.exp(x));
+}
+
+function getAgePaceOffset(age: number): number {
+    if (age < AGE_PRIME_START) {
+        return AGE_RAMP_SLOPE * (AGE_PRIME_START - age);
+    }
+    if (age > AGE_PRIME_END) {
+        return AGE_DECLINE_SLOPE * Math.min(age - AGE_PRIME_END, AGE_MAX_DECLINE_AGE - AGE_PRIME_END);
+    }
+    return 0;
+}
+
+function getDriverAgeAtRace(dId: DriverId, raceIdx: number): number | null {
+    const birthYear = driversData[dId]?.birthYear;
+    const raceYear = sortedRaces[raceIdx]?.year;
+    if (!birthYear || !raceYear) return null;
+    return raceYear - birthYear;
+}
+
 function getDriverRatingAtRace(dId: DriverId, raceIdx: number): { rating: number; carriedForward: boolean } | null {
     const nodesByRace = driverNodes[dId];
     if (!nodesByRace) return null;
     if (nodesByRace[raceIdx]) {
-        return { rating: 100 * (1 - nodesByRace[raceIdx].Y), carriedForward: false };
+        return { rating: xToPerfPct(nodesByRace[raceIdx].X), carriedForward: false };
     }
     const indices = driverRacedIndices[dId];
     if (!indices || indices.length === 0) return null;
@@ -151,7 +215,7 @@ function getDriverRatingAtRace(dId: DriverId, raceIdx: number): { rating: number
         }
     }
     if (prevIdx !== -1 && nodesByRace[prevIdx]) {
-        return { rating: 100 * (1 - nodesByRace[prevIdx].Y), carriedForward: true };
+        return { rating: xToPerfPct(nodesByRace[prevIdx].X), carriedForward: true };
     }
     return null;
 }
@@ -195,28 +259,38 @@ function initDataStructures(
         const raceIndex = raceIndexMap[raceId];
         if (raceIndex === undefined) return;
 
-        const driverRatiosForRace: Record<string, { tmId: string, ratio: number }[]> = {};
+        const driverRatiosForRace: Record<string, { tmId: string, ratio: number, logRatio: number }[]> = {};
 
         for (const [pairingStr, ratios] of Object.entries(pairings)) {
             if (ratios.length === 0) continue;
             const medianForPair = getMedian(ratios);
+            if (medianForPair <= 0) continue;
+            const logMed = Math.log(medianForPair);
             const [driverA, driverB] = pairingStr.split('_');
 
             if (!driverRatiosForRace[driverA]) driverRatiosForRace[driverA] = [];
-            driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair });
+            driverRatiosForRace[driverA].push({ tmId: driverB, ratio: medianForPair, logRatio: logMed });
 
             if (!driverRatiosForRace[driverB]) driverRatiosForRace[driverB] = [];
-            driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair });
+            driverRatiosForRace[driverB].push({ tmId: driverA, ratio: 1 / medianForPair, logRatio: -logMed });
         }
 
         // Populate driverNodes
         for (const [driverId, tmRatios] of Object.entries(driverRatiosForRace)) {
             if (!driverNodes[driverId]) driverNodes[driverId] = {};
             driverNodes[driverId][raceIndex] = {
-                Y: 1.0,
+                X: 0.0,
                 teammates: tmRatios,
                 prevRaceIndex: null,
-                nextRaceIndex: null
+                nextRaceIndex: null,
+                prevBaseFactor: 1.0,
+                nextBaseFactor: 1.0,
+                prevTransitionFactor: 1.0,
+                nextTransitionFactor: 1.0,
+                prevAgeDelta: 0.0,
+                nextAgeDelta: 0.0,
+                prevAgeEdgeFactor: 1.0,
+                nextAgeEdgeFactor: 1.0,
             };
         }
     };
@@ -359,7 +433,52 @@ function initDataStructures(
     }
     pruneGhostNodesAndShortCareers();
 
-    // 5. Post-process chronologically to link next and prev races pointers per driver
+    // 5. Post-process chronologically to link prev/next pointers and precompute transition & age factors
+    const computeTransitionFactor = (dId: DriverId, earlierIdx: number, laterIdx: number): { baseFactor: number; transitionFactor: number } => {
+        const numMissed = laterIdx - earlierIdx - 1;
+        let baseFactor = 1.0;
+        if (numMissed > 0) {
+            baseFactor = MISSED_RACE_DECAY_MODE
+                ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed))
+                : (numMissed > MISSED_RACE_THRESHOLD ? 0.01 : 1.0);
+        }
+
+        const r1 = sortedRaces[earlierIdx];
+        const r2 = sortedRaces[laterIdx];
+        const y1 = r1.year;
+        const y2 = r2.year;
+
+        let rulePenalty = 0;
+        for (let y = y1 + 1; y <= y2; y++) {
+            const p = RULE_CHANGES[y] || 0;
+            if (p > rulePenalty) rulePenalty = p;
+        }
+        const seasonPenalty = y2 > y1 ? SEASON_CHANGE * (y2 - y1) : 0;
+
+        const tt1 = driverTeamTyrePerRace[r1.raceId]?.[dId];
+        const tt2 = driverTeamTyrePerRace[r2.raceId]?.[dId];
+        let teamPenalty = 0;
+        let tyrePenalty = 0;
+        if (tt1 && tt2) {
+            const [team1, tyre1] = tt1.split('_');
+            const [team2, tyre2] = tt2.split('_');
+            if (team1 && team2 && team1 !== team2) teamPenalty = TEAM_CHANGE;
+            if (tyre1 && tyre2 && tyre1 !== tyre2) tyrePenalty = TYRE_CHANGE;
+        }
+
+        // Team, tyre, and season changes compound; a major rule change negates team/tyre changes
+        const transitionPenalty = seasonPenalty + (rulePenalty > 0 ? rulePenalty : teamPenalty + tyrePenalty);
+        const missedYears = Math.max(1, (y2 - y1) - (y2 > y1 ? 1 : 0));
+        const cappedMissed = Math.min(numMissed, MAX_MISSED_RACES_PER_YEAR * missedYears);
+        const effectiveGap = cappedMissed + transitionPenalty;
+        let transitionFactor = effectiveGap > 0 ? Math.pow(TRANSITION_DECAY_BASE, effectiveGap) : 1.0;
+        if (numMissed > MISSED_RACE_THRESHOLD) {
+            transitionFactor = Math.min(transitionFactor, 0.01);
+        }
+
+        return { baseFactor, transitionFactor };
+    };
+
     raceNodes = Array.from({ length: sortedRaces.length }, () => []);
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         const racedIndices = Object.keys(nodesByRace).map(Number).sort((a, b) => a - b);
@@ -367,8 +486,34 @@ function initDataStructures(
         for (let i = 0; i < racedIndices.length; i++) {
             const idx = racedIndices[i];
             const node = nodesByRace[idx];
-            if (i > 0) node.prevRaceIndex = racedIndices[i - 1];
-            if (i < racedIndices.length - 1) node.nextRaceIndex = racedIndices[i + 1];
+            const currAge = getDriverAgeAtRace(driverId, idx);
+            const currAgeOffset = currAge !== null ? getAgePaceOffset(currAge) : 0;
+            const currIsEdge = i < ROOKIE_RACES_EDGE || (currAge !== null && currAge >= VETERAN_AGE_EDGE);
+
+            if (i > 0) {
+                const prevIdx = racedIndices[i - 1];
+                node.prevRaceIndex = prevIdx;
+                const { baseFactor, transitionFactor } = computeTransitionFactor(driverId, prevIdx, idx);
+                node.prevBaseFactor = baseFactor;
+                node.prevTransitionFactor = transitionFactor;
+                const prevAge = getDriverAgeAtRace(driverId, prevIdx);
+                const prevAgeOffset = prevAge !== null ? getAgePaceOffset(prevAge) : 0;
+                node.prevAgeDelta = currAgeOffset - prevAgeOffset;
+                const prevIsEdge = (i - 1) < ROOKIE_RACES_EDGE || (prevAge !== null && prevAge >= VETERAN_AGE_EDGE);
+                node.prevAgeEdgeFactor = (currIsEdge || prevIsEdge) ? AGE_EDGE_CONTINUITY_FACTOR : 1.0;
+            }
+            if (i < racedIndices.length - 1) {
+                const nextIdx = racedIndices[i + 1];
+                node.nextRaceIndex = nextIdx;
+                const { baseFactor, transitionFactor } = computeTransitionFactor(driverId, idx, nextIdx);
+                node.nextBaseFactor = baseFactor;
+                node.nextTransitionFactor = transitionFactor;
+                const nextAge = getDriverAgeAtRace(driverId, nextIdx);
+                const nextAgeOffset = nextAge !== null ? getAgePaceOffset(nextAge) : 0;
+                node.nextAgeDelta = currAgeOffset - nextAgeOffset;
+                const nextIsEdge = (i + 1) < ROOKIE_RACES_EDGE || (nextAge !== null && nextAge >= VETERAN_AGE_EDGE);
+                node.nextAgeEdgeFactor = (currIsEdge || nextIsEdge) ? AGE_EDGE_CONTINUITY_FACTOR : 1.0;
+            }
             raceNodes[idx].push(node);
         }
     }
@@ -384,42 +529,44 @@ function runSimulationTick() {
 
     const fixedRaceIndex = raceIndexMap[ALONSO_FIXED_RACE_ID];
     const ITERATIONS_PER_TICK = 10;
-    const raceAvgY = new Float64Array(sortedRaces.length);
+    const raceAvgX = new Float64Array(sortedRaces.length);
+    const raceHasAvg = new Uint8Array(sortedRaces.length);
 
     for (let it = 0; it < ITERATIONS_PER_TICK; it++) {
         if (wAvg > 0) {
             for (let rIdx = 0; rIdx < raceNodes.length; rIdx++) {
                 const nodes = raceNodes[rIdx];
                 if (nodes.length < MIN_RACE_NODES_FOR_AVG) {
-                    raceAvgY[rIdx] = 0;
+                    raceHasAvg[rIdx] = 0;
                     continue;
                 }
                 let sum = 0;
                 for (let i = 0; i < nodes.length; i++) {
-                    sum += nodes[i].Y;
+                    sum += nodes[i].X;
                 }
-                raceAvgY[rIdx] = sum / nodes.length;
+                raceAvgX[rIdx] = sum / nodes.length;
+                raceHasAvg[rIdx] = 1;
             }
         }
 
-        // Gauss-Seidel in-place relaxation
+        // Gauss-Seidel in-place relaxation in log-space (X = ln(Y))
         for (const driverId of Object.keys(driverNodes)) {
             const nodesByRace = driverNodes[driverId];
             for (const rIdxStr of Object.keys(nodesByRace)) {
                 const rIdx = parseInt(rIdxStr, 10);
 
                 const node = nodesByRace[rIdx];
-                let weightSum = 0;
+                let weightSum = BAYESIAN_PRIOR_WEIGHT; // 0% Bayesian shrinkage prior (target X = 0)
                 let valueSum = 0;
 
-                // 1. Teammate Force (with Huber soft-cap on residual)
+                // 1. Teammate Force (log-space, with Huber soft-cap on residual)
                 if (node.teammates.length > 0 && wTm > 0) {
                     const perTmWeight = wTm / node.teammates.length;
                     for (const tm of node.teammates) {
                         const tmNode = driverNodes[tm.tmId]?.[rIdx];
                         if (tmNode) {
-                            const target = tmNode.Y * tm.ratio;
-                            const residual = Math.abs(target - node.Y);
+                            const target = tmNode.X + tm.logRatio;
+                            const residual = Math.abs(target - node.X);
                             const huberScale = residual > huberDelta ? huberDelta / residual : 1.0;
                             const effectiveWeight = perTmWeight * huberScale;
                             weightSum += effectiveWeight;
@@ -431,38 +578,37 @@ function runSimulationTick() {
                 // 2. Preceding Race Force
                 if (node.prevRaceIndex !== null && wPrev > 0) {
                     const prevNode = nodesByRace[node.prevRaceIndex];
-                    const numMissed = rIdx - node.prevRaceIndex - 1;
-                    let factor = 1.0;
-                    if (numMissed > 0) {
-                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0.01 : 1.0);
+                    let factor = useTransitionDecay ? node.prevTransitionFactor : node.prevBaseFactor;
+                    let target = prevNode.X;
+                    if (useAgeCurve) {
+                        factor *= node.prevAgeEdgeFactor;
+                        target += node.prevAgeDelta;
                     }
                     weightSum += wPrev * factor;
-                    valueSum += wPrev * factor * prevNode.Y;
+                    valueSum += wPrev * factor * target;
                 }
 
                 // 3. Proceeding Race Force
                 if (node.nextRaceIndex !== null && wNext > 0) {
                     const nextNode = nodesByRace[node.nextRaceIndex];
-                    const numMissed = node.nextRaceIndex - rIdx - 1;
-                    let factor = 1.0;
-                    if (numMissed > 0) {
-                        factor = MISSED_RACE_DECAY_MODE ? Math.pow(MISSED_RACE_DECAY, Math.min(20, numMissed)) : (numMissed > MISSED_RACE_THRESHOLD ? 0.01 : 1.0);
+                    let factor = useTransitionDecay ? node.nextTransitionFactor : node.nextBaseFactor;
+                    let target = nextNode.X;
+                    if (useAgeCurve) {
+                        factor *= node.nextAgeEdgeFactor;
+                        target += node.nextAgeDelta;
                     }
                     weightSum += wNext * factor;
-                    valueSum += wNext * factor * nextNode.Y;
+                    valueSum += wNext * factor * target;
                 }
 
-                // 4. Per-Race Averaging Pull Force (centers race mean Y around 1.0)
-                if (wAvg > 0) {
-                    const avgY = raceAvgY[rIdx];
-                    if (avgY > 0) {
-                        weightSum += wAvg;
-                        valueSum += wAvg * (node.Y / avgY);
-                    }
+                // 4. Per-Race Averaging Pull Force (centers race geometric mean around 0%)
+                if (wAvg > 0 && raceHasAvg[rIdx]) {
+                    weightSum += wAvg;
+                    valueSum += wAvg * (node.X - raceAvgX[rIdx]);
                 }
 
                 if (weightSum > 0) {
-                    node.Y = valueSum / weightSum;
+                    node.X = valueSum / weightSum;
                 }
             }
         }
@@ -470,10 +616,10 @@ function runSimulationTick() {
 
     // Fallback: pin Alonso's reference race only when Averaging Weight is 0
     if (wAvg === 0 && driverNodes[ALONSO_ID] && driverNodes[ALONSO_ID][fixedRaceIndex]) {
-        const refY = driverNodes[ALONSO_ID][fixedRaceIndex].Y;
+        const refX = driverNodes[ALONSO_ID][fixedRaceIndex].X;
         for (const nodesByRace of Object.values(driverNodes)) {
             for (const node of Object.values(nodesByRace)) {
-                node.Y /= refY;
+                node.X -= refX;
             }
         }
     }
@@ -661,7 +807,7 @@ function updateChart() {
     for (const [driverId, nodesByRace] of Object.entries(driverNodes)) {
         performances[driverId] = new Array(sortedRaces.length).fill(null);
         for (const [rIdxStr, node] of Object.entries(nodesByRace)) {
-            performances[driverId][parseInt(rIdxStr, 10)] = 100 * (1 - node.Y);
+            performances[driverId][parseInt(rIdxStr, 10)] = xToPerfPct(node.X);
         }
     }
 
@@ -827,6 +973,26 @@ function setupUI() {
             excludeTraffic = trafficToggle.checked;
             localStorage.setItem(TRAFFIC_FILTER_STORAGE_KEY, String(excludeTraffic));
             initDataStructures(pre1996Mode, estimateFuelOffsets, excludeTraffic);
+            startSimulationAnimation();
+        });
+    }
+
+    const transitionToggle = document.getElementById('toggle-transition-decay') as HTMLInputElement | null;
+    if (transitionToggle) {
+        transitionToggle.checked = useTransitionDecay;
+        transitionToggle.addEventListener('change', () => {
+            useTransitionDecay = transitionToggle.checked;
+            localStorage.setItem(TRANSITION_DECAY_STORAGE_KEY, String(useTransitionDecay));
+            startSimulationAnimation();
+        });
+    }
+
+    const ageCurveToggle = document.getElementById('toggle-age-curve') as HTMLInputElement | null;
+    if (ageCurveToggle) {
+        ageCurveToggle.checked = useAgeCurve;
+        ageCurveToggle.addEventListener('change', () => {
+            useAgeCurve = ageCurveToggle.checked;
+            localStorage.setItem(AGE_CURVE_STORAGE_KEY, String(useAgeCurve));
             startSimulationAnimation();
         });
     }

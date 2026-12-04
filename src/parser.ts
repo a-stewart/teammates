@@ -146,6 +146,29 @@ export const RESTRICTED_1980S_DRIVERS: readonly [string, string][] = [
     ['Gerhard', 'Berger'],
 ];
 
+// Resolve tyre manufacturer code ('G'=Goodyear, 'B'=Bridgestone, 'M'=Michelin, 'P'=Pirelli)
+// for a given (year, teamName) so we can detect tyre-supplier transitions across seasons/teams.
+const BRIDGESTONE_1997 = new Set(['Arrows', 'Minardi', 'Prost', 'Stewart']);
+const GOODYEAR_1998 = new Set(['Ferrari', 'Jordan', 'Sauber', 'Tyrrell', 'Williams']);
+const MICHELIN_BY_YEAR: Record<number, Set<string>> = {
+    2001: new Set(['Benetton', 'Jaguar', 'Minardi', 'Prost', 'Williams']),
+    2002: new Set(['Jaguar', 'McLaren', 'Minardi', 'Renault', 'Toyota', 'Williams']),
+    2003: new Set(['Jaguar', 'McLaren', 'Renault', 'Toyota', 'Williams']),
+    2004: new Set(['BAR', 'Jaguar', 'McLaren', 'Renault', 'Toyota', 'Williams']),
+    2005: new Set(['BAR', 'McLaren', 'Red Bull', 'Renault', 'Sauber', 'Toyota', 'Williams']),
+    2006: new Set(['BMW Sauber', 'Honda', 'McLaren', 'Red Bull', 'Renault', 'Toro Rosso']),
+};
+
+function getTyreCode(year: number, teamName: string): string {
+    if (year <= 1996) return 'G';
+    if (year === 1997) return BRIDGESTONE_1997.has(teamName) ? 'B' : 'G';
+    if (year === 1998) return GOODYEAR_1998.has(teamName) ? 'G' : 'B';
+    if (year <= 2000) return 'B';
+    if (year <= 2006) return MICHELIN_BY_YEAR[year]?.has(teamName) ? 'M' : 'B';
+    if (year <= 2010) return 'B';
+    return 'P';
+}
+
 // Rewritten to accept normalized Jolpi tables
 export function getLapComparisonsPerRace(
     rounds: CsvDB<"id" | "season_id" | "name">,
@@ -154,9 +177,10 @@ export function getLapComparisonsPerRace(
     sessionEntries: CsvDB<"id" | "session_id" | "round_entry_id" | "laps_completed" | "time">,
     roundEntries: CsvDB<"id" | "round_id" | "team_driver_id">,
     teamDrivers: CsvDB<"id" | "driver_id" | "team_id">,
-    drivers: CsvDB<"id" | "forename" | "surname">,
+    drivers: CsvDB<"id" | "forename" | "surname" | "date_of_birth">,
     laps: CsvDB<"session_entry_id" | "number" | "time" | "position">,
     options: Partial<LapFilterOptions> = {},
+    teams?: CsvDB<"id" | "name">,
 ) {
     const opts: LapFilterOptions = { ...DEFAULT_LAP_FILTER_OPTIONS, ...options };
     // 1. Build racesData (1986+) and driversData for frontend
@@ -176,10 +200,12 @@ export function getLapComparisonsPerRace(
     const restricted1980sIds = new Set<DriverId>();
     const restricted1980sNames = new Set(RESTRICTED_1980S_DRIVERS.map(([f, s]) => `${f} ${s}`));
     for (const [driverId, driver] of Object.entries(drivers.rows)) {
+        const parsedBirthYear = driver.date_of_birth ? parseInt(driver.date_of_birth.slice(0, 4), 10) : NaN;
         driversData[driverId] = {
             driverId: driverId,
             forename: driver.forename,
-            surname: driver.surname
+            surname: driver.surname,
+            ...(!isNaN(parsedBirthYear) ? { birthYear: parsedBirthYear } : {}),
         };
         if (restricted1980sNames.has(`${driver.forename} ${driver.surname}`)) {
             restricted1980sIds.add(driverId);
@@ -205,6 +231,8 @@ export function getLapComparisonsPerRace(
     // 3. Map teams/drivers for each SessionEntry
     const teamSessionEntriesMap: Record<string, Record<string, string[]>> = {};
     const raceEntrantsSets: Record<RaceId, Set<DriverId>> = {};
+    // Compact "teamId_tyreCode" per (roundId, driverId) for transition detection in frontend
+    const driverTeamTyrePerRace: Record<RaceId, Record<DriverId, string>> = {};
     const driverLapsMap: Record<string, number> = {};
     const seIdToDriver: Record<string, string> = {};
     // For pre-1996 qualifying: roundId -> teamId -> driverId -> best quali lap time (ms)
@@ -224,6 +252,11 @@ export function getLapComparisonsPerRace(
 
         const driverId = teamDriver.driver_id;
         const teamId = teamDriver.team_id;
+        const teamName = teams?.getValue(teamId, "name") ?? "";
+        const year = racesData[roundId]?.year ?? 0;
+        const tyreCode = getTyreCode(year, teamName);
+        if (!driverTeamTyrePerRace[roundId]) driverTeamTyrePerRace[roundId] = {};
+        driverTeamTyrePerRace[roundId][driverId] = `${teamId}_${tyreCode}`;
 
         if (isRace) {
             if (!teamSessionEntriesMap[roundId]) teamSessionEntriesMap[roundId] = {};
@@ -539,5 +572,5 @@ export function getLapComparisonsPerRace(
         raceEntrants[roundId] = Array.from(driverSet);
     }
 
-    return { racesData, driversData, raceEntrants, lapComparisons, pre1996RaceData, pre1996QualiData };
+    return { racesData, driversData, raceEntrants, driverTeamTyrePerRace, lapComparisons, pre1996RaceData, pre1996QualiData };
 }

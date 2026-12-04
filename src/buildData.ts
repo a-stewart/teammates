@@ -11,34 +11,35 @@ const sessions = new CsvDB("formula_one_session", ["id", "round_id", "type"], ["
 const sessionEntries = new CsvDB("formula_one_sessionentry", ["id", "session_id", "round_entry_id", "laps_completed", "time"], ["id"]);
 const roundEntries = new CsvDB("formula_one_roundentry", ["id", "round_id", "team_driver_id"], ["id"]);
 const teamDrivers = new CsvDB("formula_one_teamdriver", ["id", "driver_id", "team_id"], ["id"]);
-const drivers = new CsvDB("formula_one_driver", ["id", "forename", "surname"], ["id"]);
+const teams = new CsvDB("formula_one_team", ["id", "name"], ["id"]);
+const drivers = new CsvDB("formula_one_driver", ["id", "forename", "surname", "date_of_birth"], ["id"]);
 const laps = new CsvDB("formula_one_lap", ["session_entry_id", "number", "time", "position"], ["session_entry_id", "number"]);
 
 console.log("Processing baseline lap comparisons per race...");
 const comparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
     enableFuelAdjustment: false,
     enableTrafficExclusion: false,
-});
+}, teams);
 
 console.log("Processing refueling-era (1996-2009) fuel-adjusted lap comparisons...");
 const fuelComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
     enableFuelAdjustment: true,
     enableTrafficExclusion: false,
-});
+}, teams);
 
 console.log(`Processing traffic-filtered (<${TRAFFIC_GAP_SECONDS}s) lap comparisons...`);
 const trafficComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
     enableFuelAdjustment: false,
     enableTrafficExclusion: true,
     trafficGapSeconds: TRAFFIC_GAP_SECONDS,
-});
+}, teams);
 
 console.log(`Processing fuel + traffic (<${TRAFFIC_GAP_SECONDS}s) lap comparisons...`);
 const fuelAndTrafficComparisons = getLapComparisonsPerRace(rounds, seasons, sessions, sessionEntries, roundEntries, teamDrivers, drivers, laps, {
     enableFuelAdjustment: true,
     enableTrafficExclusion: true,
     trafficGapSeconds: TRAFFIC_GAP_SECONDS,
-});
+}, teams);
 
 function getMedian(values: number[]): number {
     if (values.length === 0) return 0;
@@ -74,6 +75,7 @@ const outputStr = `
 var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
 var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
 var raceEntrants: Record<RaceId, DriverId[]> = ${JSON.stringify(comparisons.raceEntrants)};
+var driverTeamTyrePerRace: Record<RaceId, Record<DriverId, string>> = ${JSON.stringify(comparisons.driverTeamTyrePerRace)};
 var lapDataPerRace: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(comparisons.lapComparisons)};
 var fuelAdjustedLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(fuelAdjustedLapData)};
 var trafficFilteredLapData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stringify(trafficFilteredLapData)};
