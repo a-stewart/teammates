@@ -66,7 +66,7 @@ function getSavedPre1996Mode(): Pre1996Mode {
     if (saved === 'combined' || saved === 'race' || saved === 'quali' || saved === 'none') {
         return saved;
     }
-    return 'none';
+    return 'combined';
 }
 
 function getSavedBool(key: string, defaultValue: boolean): boolean {
@@ -630,7 +630,7 @@ function runSimulationTick() {
 
 const savedVisibility: Record<DriverId, boolean> = JSON.parse(localStorage.getItem('f1_graph_visibility') || '{}');
 function isVisible(d: DriverId): boolean {
-    return savedVisibility[d];
+    return savedVisibility[d] !== false;
 }
 function setVisible(d: DriverId, v: boolean) {
     savedVisibility[d] = v;

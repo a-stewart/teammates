@@ -100,10 +100,10 @@ At runtime, the **Pre-1996 Data** toggle selects one of four ingestion modes:
 
 | Mode | Earliest Year | Data Used |
 | --- | --- | --- |
-| `No Data` *(default)* | `1996` | 1996+ lap-by-lap race pace only. |
+| `No Data` | `1996` | 1996+ lap-by-lap race pace only. |
 | `Race Pace` | `1986` | Adds `pre1996RaceData` directly. |
 | `Qualifying Times` | `1994` | Adds `pre1996QualiData` directly. |
-| `Combined` | `1986` | Calibrated log-space blend of `pre1996RaceData` and `pre1996QualiData` (formula below). |
+| `Combined` *(default)* | `1986` | Calibrated log-space blend of `pre1996RaceData` and `pre1996QualiData` (formula below). |
 
 In **`Combined`** mode, for each pre-1996 race pairing:
 1. If a race-finish ratio $r_{\text{race}}$ exists: $x_{\text{race}} = \ln(r_{\text{race}})$.
@@ -375,7 +375,7 @@ All UI settings persist automatically in browser `localStorage`.
 | **Future Race Weight** | `#coeff-next` / `#label-coeff-next` | `f1_c_next` | `0` – `250` | `0.1` | `200` | Base stiffness $w_{\text{next}}$ linking each race to the driver's next race. Keeping $w_{\text{prev}} = w_{\text{next}}$ makes smoothing time-symmetric. |
 | **Averaging Weight** | `#coeff-avg` / `#label-coeff-avg` | `f1_c_avg` | `0` – `20` | `0.05` | `7` | Strength $w_{\text{avg}}$ of per-race geometric-mean centering around `0%`. Setting to `0` switches to pinning Alonso's 2005 Chinese GP to `0%`. |
 | **Outlier Cap (%)** | `#coeff-huber` / `#label-coeff-huber` | `f1_c_huber` | `0.1` – `5` | `0.05` | `1.00` | Huber threshold $\delta = \text{value}/100$. Limits maximum force from any single outlier teammate comparison (`5%` $\approx$ uncapped). |
-| **Pre-1996 Data** | `#pre1996-toggle` | `f1_pre1996_mode` | `none`, `combined`, `race`, `quali` | — | `none` | Selects whether/how 1986–1995 historical data is included alongside 1996+ lap data. |
+| **Pre-1996 Data** | `#pre1996-toggle` | `f1_pre1996_mode` | `none`, `combined`, `race`, `quali` | — | `combined` | Selects whether/how 1986–1995 historical data is included alongside 1996+ lap data. |
 | **Estimate Fuel Offsets** | `#toggle-fuel-offsets` | `f1_fuel_offsets` | `true` / `false` | — | `true` | Applies pit-stint fuel-load normalization (`0.08%/lap`) and pit-lap exclusion for 1996–2009 races. |
 | **Exclude Traffic (<0.5s)** | `#toggle-exclude-traffic` | `f1_exclude_traffic` | `true` / `false` | — | `true` | Drops 1996+ laps where either teammate was within `0.5 s` of the car directly ahead at the start/finish line. |
 | **Transition Decay** | `#toggle-transition-decay` | `f1_transition_decay` | `true` / `false` | — | `true` | Applies `0.90^effectiveGap` continuity decay across seasons, team switches, tyre switches, rule resets, and capped missed races. |
