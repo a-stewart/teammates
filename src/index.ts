@@ -1181,6 +1181,17 @@ type AlignedData = [
 ];
 
 
+interface RankingRow {
+    tr: HTMLTableRowElement;
+    rankTd: HTMLTableCellElement;
+    nameTd: HTMLTableCellElement;
+    perfTd: HTMLTableCellElement;
+    name: string;
+    perf: string;
+}
+
+let rankingRows: RankingRow[] = [];
+
 function updateRanking(performances: Record<DriverId, (number | null)[]>) {
     lastPerformances = performances;
     const sortedDriverIds = Object.keys(performances);
@@ -1201,33 +1212,64 @@ function updateRanking(performances: Record<DriverId, (number | null)[]>) {
             }
         }
         return { id: dId, peak };
-    });
+    }).filter(r => r.peak !== -Infinity);
 
     // Sort by peak (higher is better)
     rankings.sort((a, b) => b.peak - a.peak);
 
     const metricHeader = document.getElementById('ranking-metric-header');
     if (metricHeader) {
-        metricHeader.textContent = rankingWindowSize === 1
+        const headerText = rankingWindowSize === 1
             ? 'Peak Performance (%)'
             : `Peak ${rankingWindowSize}-Race Avg (%)`;
+        if (metricHeader.textContent !== headerText) {
+            metricHeader.textContent = headerText;
+        }
     }
 
     const tbody = document.querySelector('#ranking-table tbody');
     if (!tbody) return;
 
-    // Only show top performers or limited subset if needed, but here we show all as requested
-    tbody.innerHTML = rankings.map((r, i) => {
+    // Ensure the table has the exact number of rows needed without rebuilding existing ones
+    if (rankingRows.length < rankings.length) {
+        const frag = document.createDocumentFragment();
+        for (let i = rankingRows.length; i < rankings.length; i++) {
+            const tr = document.createElement('tr');
+            const rankTd = document.createElement('td');
+            const nameTd = document.createElement('td');
+            const perfTd = document.createElement('td');
+            rankTd.textContent = `#${i + 1}`;
+            tr.appendChild(rankTd);
+            tr.appendChild(nameTd);
+            tr.appendChild(perfTd);
+            frag.appendChild(tr);
+            rankingRows.push({ tr, rankTd, nameTd, perfTd, name: '', perf: '' });
+        }
+        tbody.appendChild(frag);
+    } else if (rankingRows.length > rankings.length) {
+        while (rankingRows.length > rankings.length) {
+            const removed = rankingRows.pop()!;
+            removed.tr.remove();
+        }
+    }
+
+    // Only update driver name and percentage cells when their displayed text actually changes
+    for (let i = 0; i < rankings.length; i++) {
+        const r = rankings[i];
+        const row = rankingRows[i];
         const dInfo = driversData[r.id];
-        if (r.peak === -Infinity) return ''; // Skip drivers with no data
-        return `
-            <tr>
-                <td>#${i + 1}</td>
-                <td>${dInfo?.forename} ${dInfo?.surname}</td>
-                <td>${(r.peak > 0 ? '+' : '')}${r.peak.toFixed(2)}%</td>
-            </tr>
-        `;
-    }).join('');
+        const nameText = `${dInfo?.forename} ${dInfo?.surname}`;
+        const perfText = `${(r.peak > 0 ? '+' : '')}${r.peak.toFixed(2)}%`;
+
+        if (row.name !== nameText) {
+            row.nameTd.textContent = nameText;
+            row.name = nameText;
+        }
+        if (row.perf !== perfText) {
+            row.perfTd.textContent = perfText;
+            row.perf = perfText;
+        }
+    }
 }
 
 function updateChart() {

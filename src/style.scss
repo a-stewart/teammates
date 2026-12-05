@@ -566,6 +566,7 @@ header {
                 border-bottom-left-radius: 12px;
                 font-weight: 800;
                 color: $accent;
+                font-variant-numeric: tabular-nums;
             }
 
             &:last-child {
@@ -573,6 +574,7 @@ header {
                 border-bottom-right-radius: 12px;
                 font-weight: 600;
                 text-align: right;
+                font-variant-numeric: tabular-nums;
             }
         }
     }
