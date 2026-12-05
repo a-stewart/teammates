@@ -140,3 +140,16 @@ vite.config.ts.timestamp-*
 
 # Downloaded archives
 *.zip
+
+# Ignore unused Jolpi CSV tables (keep only tables read by src/buildData.ts)
+src/f1db_csv/*.csv
+!src/f1db_csv/formula_one_driver.csv
+!src/f1db_csv/formula_one_driverchampionship.csv
+!src/f1db_csv/formula_one_lap.csv
+!src/f1db_csv/formula_one_round.csv
+!src/f1db_csv/formula_one_roundentry.csv
+!src/f1db_csv/formula_one_season.csv
+!src/f1db_csv/formula_one_session.csv
+!src/f1db_csv/formula_one_sessionentry.csv
+!src/f1db_csv/formula_one_team.csv
+!src/f1db_csv/formula_one_teamdriver.csv
