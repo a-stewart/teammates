@@ -72,7 +72,15 @@ const fuelAdjustedLapData = compactMedians(fuelComparisons.lapComparisons, 1996,
 const trafficFilteredLapData = compactMedians(trafficComparisons.lapComparisons, 1996, 9999);
 const fuelAndTrafficLapData = compactMedians(fuelAndTrafficComparisons.lapComparisons, 1996, 2009);
 
-const outputStr = `
+const outputStr = `/*!
+ * Generated from the jolpica-f1 CSV dataset (https://github.com/jolpica/jolpica-f1).
+ * Adapted via src/parser.ts and src/buildData.ts (filtered sessions, teammate lap-time
+ * and qualifying ratios, refueling-era fuel adjustments, and traffic filtering).
+ *
+ * License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+ * https://creativecommons.org/licenses/by-nc-sa/4.0/
+ * Non-commercial use only. See THIRD_PARTY_NOTICES.md and jolpica-f1 TERMS.md for details.
+ */
 var racesData: Record<RaceId, RaceData> = ${JSON.stringify(comparisons.racesData)};
 var driversData: Record<DriverId, DriverData> = ${JSON.stringify(comparisons.driversData)};
 var raceEntrants: Record<RaceId, DriverId[]> = ${JSON.stringify(comparisons.raceEntrants)};
