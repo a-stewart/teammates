@@ -39,29 +39,34 @@
             <p>Estimated race pace comparing drivers only with their teammate in the same car.</p>
         </header>
 
-        <section class="methodology-section">
+        <section class="methodology-section" id="methodology-section">
             <div class="methodology-text">
                 <p>
                     If two drivers, say <strong>Lewis Hamilton</strong> and <strong>Fernando Alonso</strong>, are teammates in the same car, we can directly compare their race pace and see that at the <strong>2007 European Grand Prix (22 July 2007)</strong>, Lewis Hamilton was <strong>0.07% faster</strong> per lap than Fernando Alonso (median across the race). For every race from 1996 onwards where both teammates complete at least 15 shared laps, we compute the lap-time ratio for each lap they both ran and take the <strong>median</strong> rather than the mean &mdash; naturally filtering out outliers from pit stops, traffic, safety cars, and slow laps. In other words, at the 2007 European Grand Prix, Hamilton was <strong>0.07% faster (or more)</strong> than Alonso on half of the laps they both completed. (For pre-1996 races where lap-by-lap data is unavailable, a combined mode blending race finish times and scaled qualifying gaps is enabled by default, or you can switch to race finish times, qualifying times, or exclude pre-1996 races below. Before 1994, very few drivers have enough data to make meaningful comparisons, though a few icons &mdash; including Ayrton Senna, Alain Prost, Nigel Mansell, and Nelson Piquet &mdash; are explicitly included despite not meeting the normal cutoff.)
                 </p>
-                <p>
-                    We can also determine that at the <strong>2006 Canadian Grand Prix (25 June 2006)</strong>, Fernando Alonso was <strong>0.99% faster</strong> than <strong>Giancarlo Fisichella</strong>. From just those two data points, we can estimate that Lewis Hamilton would be roughly <strong>1.1% faster</strong> than Giancarlo Fisichella in median lap-by-lap pace. We cannot simply extrapolate this directly across all drivers because overlapping teammate chains produce contradictions; instead, we use a variation of <strong>force-directed graph drawing</strong> to position every driver on the Y-axis for each race using four forces:
+                <p class="methodology-lead-end">
+                    We can also determine that at the <strong>2006 Canadian Grand Prix (25 June 2006)</strong>, Fernando Alonso was <strong>0.99% faster</strong> than <strong>Giancarlo Fisichella</strong>. From just those two data points, we can estimate that Lewis Hamilton would be roughly <strong>1.1% faster</strong> than Giancarlo Fisichella in median lap-by-lap pace. We cannot simply extrapolate this directly across all drivers because overlapping teammate chains produce contradictions; instead, we use a variation of <strong>force-directed graph drawing</strong> to position every driver on the Y-axis for each race<span class="methodology-expanded-inline"> using four forces:</span>
+                    <button type="button" id="methodology-expand-btn" class="methodology-toggle-btn" aria-expanded="false" aria-controls="methodology-details">more&hellip;</button>
                 </p>
-                <ul class="forces-list">
-                    <li>
-                        <span class="force-badge">1</span>
-                        <div><strong>Teammate pace gap:</strong> At the 2007 European Grand Prix, a force pulls Lewis Hamilton toward Fernando Alonso's position offset by 0.07% (a lap-time ratio of 0.9993), with an equal opposite force on Alonso &mdash; imagine a spring between them that pushes them towards being 0.07% apart.</div>
-                    </li>
-                    <li>
-                        <span class="force-badge">2 &amp; 3</span>
-                        <div><strong>Previous &amp; next race continuity:</strong> To prevent a single anomalous race from swinging a driver's rating too heavily &mdash; and to let transitive influence flow across careers from past and future teammates &mdash; each race point is pulled toward that driver's rating in the preceding and following races.</div>
-                    </li>
-                    <li>
-                        <span class="force-badge">4</span>
-                        <div><strong>Era averaging weight:</strong> A restoring force on each race that keeps the grid's average performance centered around 0% over time, preventing gradual drift between eras.</div>
-                    </li>
-                </ul>
             </div>
+
+            <div id="methodology-details" class="methodology-details" hidden>
+                <div class="methodology-text">
+                    <ul class="forces-list">
+                        <li>
+                            <span class="force-badge">1</span>
+                            <div><strong>Teammate pace gap:</strong> At the 2007 European Grand Prix, a force pulls Lewis Hamilton toward Fernando Alonso's position offset by 0.07% (a lap-time ratio of 0.9993), with an equal opposite force on Alonso &mdash; imagine a spring between them that pushes them towards being 0.07% apart.</div>
+                        </li>
+                        <li>
+                            <span class="force-badge">2 &amp; 3</span>
+                            <div><strong>Previous &amp; next race continuity:</strong> To prevent a single anomalous race from swinging a driver's rating too heavily &mdash; and to let transitive influence flow across careers from past and future teammates &mdash; each race point is pulled toward that driver's rating in the preceding and following races.</div>
+                        </li>
+                        <li>
+                            <span class="force-badge">4</span>
+                            <div><strong>Era averaging weight:</strong> A restoring force on each race that keeps the grid's average performance centered around 0% over time, preventing gradual drift between eras.</div>
+                        </li>
+                    </ul>
+                </div>
 
             <div class="diagrams-row">
                 <figure class="force-diagram">
@@ -240,6 +245,11 @@
             <p class="methodology-caveats">
                 <strong>Caveats &amp; limitations:</strong> This model measures median race pace only and does not directly account for racecraft such as overtaking ability &mdash; though strong overtakers spend less time held up in traffic, which naturally benefits their pace. Because ratings propagate across teammate links, a driver who struggles to adapt to a particular rule set or car (for example, Kimi R&auml;ikk&ouml;nen on Bridgestone tyres, Lewis Hamilton in the ground-effect era, or drivers in the second Red Bull seat) will not only drop in rating themselves but also pull down their future teammates, while boosting their current teammate and that teammate's subsequent partners; with enough overlapping connections across careers, these effects should largely average out. Drivers running in clean air also enjoy an advantage, though comparing only teammates in the same car helps limit this bias. Finally, the model can penalise drivers who cruise and manage their car once comfortably leading a race, compared with drivers who keep pushing for fastest laps even while well clear of the pack. See the <a href="https://github.com/a-stewart/teammates/blob/main/ALGORITHM.md#caveats-limitations--surprising-results" target="_blank" rel="noopener noreferrer">full caveats &amp; surprising results breakdown</a> for specific driver cases.
             </p>
+
+            <div class="methodology-collapse-row">
+                <button type="button" id="methodology-collapse-btn" class="methodology-toggle-btn" aria-expanded="true" aria-controls="methodology-details">Show less</button>
+            </div>
+            </div>
         </section>
 
         <main>

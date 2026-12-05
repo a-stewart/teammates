@@ -1466,6 +1466,22 @@ function setupUI() {
             if (!isNaN(val) && val >= 1) applyRankingWindow(val);
         });
     }
+
+    const methodologySection = document.getElementById('methodology-section');
+    const methodologyDetails = document.getElementById('methodology-details');
+    const methodologyExpandBtn = document.getElementById('methodology-expand-btn');
+    const methodologyCollapseBtn = document.getElementById('methodology-collapse-btn');
+    if (methodologySection && methodologyDetails && methodologyExpandBtn && methodologyCollapseBtn) {
+        const setMethodologyExpanded = (expanded: boolean) => {
+            methodologySection.classList.toggle('expanded', expanded);
+            methodologyDetails.hidden = !expanded;
+            methodologyExpandBtn.setAttribute('aria-expanded', String(expanded));
+            methodologyCollapseBtn.setAttribute('aria-expanded', String(expanded));
+        };
+
+        methodologyExpandBtn.addEventListener('click', () => setMethodologyExpanded(true));
+        methodologyCollapseBtn.addEventListener('click', () => setMethodologyExpanded(false));
+    }
 }
 
 document.addEventListener('DOMContentLoaded', () => {

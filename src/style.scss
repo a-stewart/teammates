@@ -56,6 +56,53 @@ header {
     padding: 1.5rem 2rem;
     margin-bottom: 1.5rem;
     animation: fadeIn 0.8s ease-out 0.25s both;
+
+    &:not(.expanded) {
+        .methodology-lead-end {
+            margin-bottom: 0;
+        }
+
+        .methodology-expanded-inline {
+            display: none;
+        }
+    }
+
+    &.expanded {
+        #methodology-expand-btn {
+            display: none;
+        }
+    }
+}
+
+.methodology-toggle-btn {
+    display: inline-block;
+    margin-left: 0.35rem;
+    padding: 0.08rem 0.5rem;
+    background: rgba(59, 130, 246, 0.14);
+    border: 1px solid rgba(96, 165, 250, 0.35);
+    border-radius: 6px;
+    color: #60a5fa;
+    font-family: inherit;
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+
+    &:hover {
+        background: rgba(59, 130, 246, 0.25);
+        border-color: rgba(96, 165, 250, 0.6);
+        color: #93c5fd;
+    }
+}
+
+.methodology-collapse-row {
+    margin-top: 0.9rem;
+    text-align: right;
+
+    .methodology-toggle-btn {
+        margin-left: 0;
+    }
 }
 
 .methodology-text {
