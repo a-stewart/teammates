@@ -36,8 +36,8 @@ jobs:
       - name: Stage site files
         run: |
           mkdir -p _site/dist
-          cp index.html _site/
-          cp dist/style.css dist/index.js dist/lap_data.js _site/dist/
+          cp index.html overtakes.html _site/
+          cp dist/style.css dist/index.js dist/lap_data.js dist/overtakes.js dist/overtake_data.js _site/dist/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

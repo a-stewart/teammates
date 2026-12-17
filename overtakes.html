@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description"
+        content="Discrete-time hazard survival model estimating Formula 1 laps to overtake by pace advantage, season, circuit, and driver.">
+    <title>Overtaking &amp; Racecraft Survival Model</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.min.css">
+    <link rel="stylesheet" href="dist/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/uplot@1.6.30/dist/uPlot.iife.min.js"></script>
+</head>
+
+<body>
+    <div class="container" id="overtakes-page-root">
+        <nav class="site-nav" aria-label="Site sections">
+            <a href="index.html" class="site-nav-link">Teammate Race Pace</a>
+            <a href="overtakes.html" class="site-nav-link active" aria-current="page">Overtaking &amp; Racecraft</a>
+        </nav>
+
+        <header>
+            <h1>Overtaking &amp; Racecraft</h1>
+            <p>Expected laps to complete an overtake after catching within 1.0s &mdash; modelled across pace delta, season, track, and driver.</p>
+        </header>
+
+        <section class="methodology-section" id="ot-methodology-section">
+            <div class="methodology-text">
+                <p>
+                    Whenever a driver closes a green-flag gap onto a rival from a <strong>different team</strong> (excluding teammates and lapped cars) and reaches <strong>within 1.0 second</strong>, we measure their clean-air <strong>closing pace advantage</strong> (in seconds per lap) prior to entering dirty air and track how many laps it takes to complete the pass. Across 1996&ndash;2026, this yields <strong>11,753 catching battles</strong> (~40,000 battle laps).
+                </p>
+                <p class="methodology-lead-end">
+                    Simply averaging completed overtakes creates severe <strong>survivorship bias</strong>: 57% of battles end via pit stops, Safety Cars, or the chequered flag before a pass happens (91% at Monaco!). Instead, we fit an in-browser <strong>Discrete-Time Hazard Survival Model</strong> that treats every lap spent behind as a Bernoulli pass trial<span class="methodology-expanded-inline">, decomposing per-lap overtake probability into:</span>
+                    <button type="button" id="ot-methodology-expand-btn" class="methodology-toggle-btn" aria-expanded="false" aria-controls="ot-methodology-details">more&hellip;</button>
+                </p>
+            </div>
+
+            <div id="ot-methodology-details" class="methodology-details" hidden>
+                <div class="methodology-text">
+                    <ul class="forces-list">
+                        <li>
+                            <span class="force-badge">1</span>
+                            <div><strong>Right-censored &amp; instant passes:</strong> Unfinished battles (e.g. stuck 10 laps until a pit stop) contribute 10 real non-pass trials without inventing fake outcomes or discarding hard tracks. High-delta catches from 1.0&ndash;2.5s that catch <em>and</em> pass on the same lap are included as first-opportunity passes.</div>
+                        </li>
+                        <li>
+                            <span class="force-badge">2</span>
+                            <div><strong>Dirty-air tyre &amp; battery decay:</strong> Holding pace advantage fixed, empirical overtake probability drops roughly as <code>1 / t</code> with laps spent stuck behind (from ~24% on lap 1 to ~10% by lap 4 and ~3.5% by lap 6+). Toggle between <strong>Expected Laps (1/p)</strong>, <strong>Median Laps (Decay)</strong>, <strong>20-Lap Stint Expected Laps</strong>, and <strong>5-Lap Pass %</strong> below.</div>
+                        </li>
+                        <li>
+                            <span class="force-badge">3</span>
+                            <div><strong>Fair era &amp; car-adjusted comparisons:</strong> Because overtaking took ~16 laps in the 1996&ndash;2010 pre-DRS refueling era versus ~5.5 laps in the modern DRS/Override era, Track and Driver rankings are fit strictly within your selected <strong>Year Range</strong>. For drivers, you can toggle <strong>Car Adjustment</strong> between <strong>Off</strong>, <strong>Car Pace Tier</strong> (each team's per-race % deficit to the fastest car from Qualifying &amp; Race, preserving shared skill of strong teammate pairs), <strong>Team-Year (&tau;)</strong> (absorbing team-season straight-line drag/engine outliers), or <strong>Both</strong>.</div>
+                        </li>
+                    </ul>
+                </div>
+                <div class="methodology-collapse-row">
+                    <button type="button" id="ot-methodology-collapse-btn" class="methodology-toggle-btn" aria-expanded="true" aria-controls="ot-methodology-details">Show less</button>
+                </div>
+            </div>
+        </section>
+
+        <main>
+            <!-- Global Controls -->
+            <section class="ot-controls-card">
+                <div class="ot-control-group">
+                    <label for="ot-pace-slider" class="ot-control-label">Pace Advantage (X)</label>
+                    <div class="ot-slider-row">
+                        <input type="range" id="ot-pace-slider" min="0.15" max="2.50" step="0.05" value="0.70">
+                        <div class="ot-unit-input">
+                            <input type="number" id="ot-pace-input" min="0.15" max="2.50" step="0.05" value="0.70">
+                            <span>s/lap</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ot-control-group">
+                    <span class="ot-control-label">Track &amp; Driver Year Range</span>
+                    <div class="ot-year-range-row">
+                        <select id="ot-year-start" class="ot-select ot-select-sm" aria-label="Start year"></select>
+                        <span class="ot-range-sep">to</span>
+                        <select id="ot-year-end" class="ot-select ot-select-sm" aria-label="End year"></select>
+                        <div id="ot-era-presets" class="segmented-toggle" role="radiogroup" aria-label="Era presets">
+                            <button type="button" data-start="1996" data-end="MAX" role="radio" aria-checked="false">All</button>
+                            <button type="button" data-start="1996" data-end="2010" role="radio" aria-checked="false">Pre-DRS</button>
+                            <button type="button" data-start="2011" data-end="MAX" role="radio" aria-checked="true" class="active">DRS+ (2011+)</button>
+                            <button type="button" data-start="2014" data-end="MAX" role="radio" aria-checked="false">Hybrid+</button>
+                            <button type="button" data-start="2022" data-end="MAX" role="radio" aria-checked="false">2022+</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ot-control-group">
+                    <span class="ot-control-label">Summary Metric</span>
+                    <div id="ot-metric-toggle" class="segmented-toggle" role="radiogroup" aria-label="Overtake metric">
+                        <button type="button" data-metric="expected_geom" role="radio" aria-checked="true" class="active"
+                            title="Constant-hazard expected laps to overtake (1 / p). Best unbounded summary across extreme tracks like Monaco vs Spa.">Expected Laps (1/p)</button>
+                        <button type="button" data-metric="median_decay" role="radio" aria-checked="false"
+                            title="Laps required to reach a 50% cumulative overtake probability accounting for dirty-air hazard decay.">Median Laps</button>
+                        <button type="button" data-metric="stint_expected" role="radio" aria-checked="false"
+                            title="Expected laps spent behind over a 20-lap stint horizon under dirty-air hazard decay.">20L Stint Avg</button>
+                        <button type="button" data-metric="prob5_decay" role="radio" aria-checked="false"
+                            title="Cumulative probability (%) of completing the overtake within 5 laps of catching.">5-Lap Pass %</button>
+                    </div>
+                </div>
+
+                <div class="ot-control-group">
+                    <span class="ot-control-label">Car Adjustment</span>
+                    <div id="ot-car-adjust-toggle" class="segmented-toggle" role="radiogroup" aria-label="Car adjustment mode">
+                        <button type="button" data-car="none" role="radio" aria-checked="false"
+                            title="No car adjustment: driver ratings reflect combined Driver + Car effectiveness.">Off</button>
+                        <button type="button" data-car="pace_tier" role="radio" aria-checked="false"
+                            title="Adjusts for each team's per-race underlying car pace deficit (% off fastest car from Qualifying &amp; Race). Preserves shared skill of strong teammate pairs.">Car Pace Tier</button>
+                        <button type="button" data-car="team_year" role="radio" aria-checked="false"
+                            title="Fits L2-regularized per-team-per-season attack &amp; defence effects (τ_team,year) to absorb straight-line drag and engine outliers.">Team-Year (&tau;)</button>
+                        <button type="button" data-car="both" role="radio" aria-checked="true" class="active"
+                            title="Combines per-race underlying Car Pace Tier (% off P1) with residual Team-Year (τ) straight-line car effects.">Both</button>
+                    </div>
+                </div>
+
+                <div class="ot-control-group">
+                    <span class="ot-control-label">Model Options</span>
+                    <div class="ot-toggles-row">
+                        <label class="checkbox-toggle" for="ot-toggle-drs-train"
+                            title="Evaluates predictions when the defending car itself is within 1.0s of a car ahead (DRS / slipstream train).">
+                            <input type="checkbox" id="ot-toggle-drs-train">
+                            <span>Defender in DRS Train</span>
+                        </label>
+                        <label class="checkbox-toggle" for="ot-toggle-sprints"
+                            title="Include Sprint race battles alongside Grand Prix races.">
+                            <input type="checkbox" id="ot-toggle-sprints" checked>
+                            <span>Include Sprints</span>
+                        </label>
+                        <div class="ot-min-battles-pill" title="Minimum catching battles inside the selected year range to include a track or driver in rankings.">
+                            <label for="ot-min-battles-slider">Min Battles:</label>
+                            <input type="range" id="ot-min-battles-slider" min="3" max="80" step="1" value="25">
+                            <input type="number" id="ot-min-battles-input" min="1" max="120" step="1" value="25">
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Interactive Scenario Calculator & Pace Curve -->
+            <section class="ot-section-card">
+                <div class="ot-section-header">
+                    <div>
+                        <h2>Scenario Calculator &amp; Pace-Delta Curve</h2>
+                        <p class="ot-section-desc">Extrapolate expected laps across pace deltas for any driver, track, season, and rival. Click any track or driver below to load them here.</p>
+                    </div>
+                </div>
+
+                <div class="ot-scenario-selectors">
+                    <div class="ot-field">
+                        <label for="ot-scen-attacker">Attacker</label>
+                        <select id="ot-scen-attacker" class="ot-select"></select>
+                    </div>
+                    <div class="ot-field">
+                        <label for="ot-scen-circuit">Track</label>
+                        <select id="ot-scen-circuit" class="ot-select"></select>
+                    </div>
+                    <div class="ot-field">
+                        <label for="ot-scen-year">Season</label>
+                        <select id="ot-scen-year" class="ot-select"></select>
+                    </div>
+                    <div class="ot-field">
+                        <label for="ot-scen-defender">Defender</label>
+                        <select id="ot-scen-defender" class="ot-select"></select>
+                    </div>
+                </div>
+
+                <div class="ot-scenario-readout" id="ot-scenario-headline"></div>
+
+                <div class="ot-kpi-grid">
+                    <div class="ot-kpi-card">
+                        <span class="ot-kpi-label">Expected Laps (1/p)</span>
+                        <span class="ot-kpi-value" id="ot-kpi-geom">&mdash;</span>
+                        <span class="ot-kpi-sub" id="ot-kpi-baseline">&mdash;</span>
+                    </div>
+                    <div class="ot-kpi-card">
+                        <span class="ot-kpi-label">Median Laps (Decay)</span>
+                        <span class="ot-kpi-value" id="ot-kpi-median">&mdash;</span>
+                        <span class="ot-kpi-sub">50% pass threshold</span>
+                    </div>
+                    <div class="ot-kpi-card">
+                        <span class="ot-kpi-label">1st-Lap Pass Chance</span>
+                        <span class="ot-kpi-value" id="ot-kpi-prob1">&mdash;</span>
+                        <span class="ot-kpi-sub">Immediate strike rate</span>
+                    </div>
+                    <div class="ot-kpi-card">
+                        <span class="ot-kpi-label">Pass Within 5 Laps</span>
+                        <span class="ot-kpi-value" id="ot-kpi-prob5">&mdash;</span>
+                        <span class="ot-kpi-sub">Before dirty-air cliff</span>
+                    </div>
+                </div>
+
+                <div class="ot-chart-legend-note">
+                    <span><span class="ot-dot ot-dot-pass"></span> Observed completed pass (in selected year range)</span>
+                    <span><span class="ot-tri-censored">▲</span> Interrupted / stuck battle (right-censored: &gt;T laps)</span>
+                </div>
+                <div class="ot-chart-wrap">
+                    <div id="ot-pace-chart-container"></div>
+                </div>
+            </section>
+
+            <!-- Trend 1: By Year (1996 - 2026) -->
+            <section class="ot-section-card">
+                <div class="ot-section-header">
+                    <div>
+                        <h2>1. Variation by Year (1996&ndash;2026)</h2>
+                        <p class="ot-section-desc">Calendar-normalized overtaking difficulty each season at the chosen pace advantage <strong>X</strong>, isolating regulation &amp; DRS changes from track additions.</p>
+                    </div>
+                    <span class="ot-badge" id="ot-year-trend-badge"></span>
+                </div>
+                <div class="ot-chart-wrap">
+                    <div id="ot-year-chart-container"></div>
+                </div>
+            </section>
+
+            <!-- Trend 2: By Track (Filtered to Year Range) -->
+            <section class="ot-section-card">
+                <div class="ot-section-header">
+                    <div>
+                        <h2>2. Variation by Track</h2>
+                        <p class="ot-section-desc">Expected laps for a grid-average driver at pace advantage <strong>X</strong>, restricted to your selected year range for fair era comparison.</p>
+                    </div>
+                    <span class="ot-badge" id="ot-track-badge"></span>
+                </div>
+
+                <div id="ot-track-bars" class="ot-bars-grid"></div>
+
+                <details class="ot-table-drawer">
+                    <summary>Show full track statistics table</summary>
+                    <div class="ot-table-scroll">
+                        <table class="ot-data-table" id="ot-track-table">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>Track</th>
+                                    <th>Battles</th>
+                                    <th>Passes (%)</th>
+                                    <th>Median Laps</th>
+                                    <th>5-Lap Pass %</th>
+                                    <th>Raw Exp/Pass</th>
+                                    <th id="ot-track-metric-th">Expected Laps (1/p)</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
+
+            <!-- Trend 3: By Driver (Filtered to Year Range) -->
+            <section class="ot-section-card">
+                <div class="ot-section-header">
+                    <div>
+                        <h2>3. Variation by Driver</h2>
+                        <p class="ot-section-desc" id="ot-driver-subtitle"></p>
+                    </div>
+                    <div class="ot-header-controls">
+                        <div id="ot-driver-role-toggle" class="segmented-toggle" role="radiogroup" aria-label="Driver skill role">
+                            <button type="button" data-role="attacker" role="radio" aria-checked="true" class="active">Attacking (Overtaking)</button>
+                            <button type="button" data-role="defender" role="radio" aria-checked="false">Defending (Holding Off)</button>
+                        </div>
+                        <span class="ot-badge" id="ot-driver-badge"></span>
+                    </div>
+                </div>
+
+                <div id="ot-driver-bars" class="ot-bars-grid"></div>
+
+                <details class="ot-table-drawer" open>
+                    <summary>Show full driver racecraft table</summary>
+                    <div class="ot-table-scroll">
+                        <table class="ot-data-table" id="ot-driver-table">
+                            <thead>
+                                <tr>
+                                    <th>Rank</th>
+                                    <th>Driver</th>
+                                    <th>Battles (Laps)</th>
+                                    <th id="ot-driver-passes-th">Passes (%)</th>
+                                    <th>vs Grid Avg</th>
+                                    <th>5-Lap Pass %</th>
+                                    <th id="ot-driver-metric-th">Expected Laps (1/p)</th>
+                                </tr>
+                            </thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </details>
+            </section>
+        </main>
+
+        <footer class="site-footer">
+            <p>
+                Formula 1 race, qualifying, and lap-time data adapted from
+                <a href="https://github.com/jolpica/jolpica-f1" target="_blank" rel="noopener noreferrer">jolpica-f1</a>,
+                licensed under
+                <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>
+                (non-commercial use only).
+                &middot;
+                <a href="https://github.com/a-stewart/teammates/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener noreferrer">Data &amp; License Notices</a>
+            </p>
+        </footer>
+    </div>
+
+    <script src="dist/overtake_data.js"></script>
+    <script src="dist/overtakes.js"></script>
+</body>
+
+</html>

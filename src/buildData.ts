@@ -1,13 +1,14 @@
 import { getLapComparisonsPerRace, CsvDB, TRAFFIC_GAP_SECONDS } from './parser';
+import { extractOvertakeDataset } from './overtakeParser';
 import * as fs from 'fs';
 import * as path from 'path';
 
 // Download new data from: https://api.jolpi.ca/data/dumps/download/delayed/?dump_type=csv
 
 console.log("Loading datasets...");
-const rounds = new CsvDB("formula_one_round", ["id", "season_id", "name"], ["id"]);
+const rounds = new CsvDB("formula_one_round", ["id", "season_id", "name", "circuit_id"], ["id"]);
 const seasons = new CsvDB("formula_one_season", ["id", "year"], ["id"]);
-const sessions = new CsvDB("formula_one_session", ["id", "round_id", "type"], ["id"]);
+const sessions = new CsvDB("formula_one_session", ["id", "round_id", "type", "is_cancelled"], ["id"]);
 const sessionEntries = new CsvDB("formula_one_sessionentry", ["id", "session_id", "round_entry_id", "laps_completed", "time", "position"], ["id"]);
 const roundEntries = new CsvDB("formula_one_roundentry", ["id", "round_id", "team_driver_id"], ["id"]);
 const teamDrivers = new CsvDB("formula_one_teamdriver", ["id", "driver_id", "team_id"], ["id"]);
@@ -96,3 +97,34 @@ var pre1996QualiData: Record<RaceId, Record<PairingKey, number[]>> = ${JSON.stri
 const outPath = path.join(__dirname, 'lap_data.ts');
 fs.writeFileSync(outPath, outputStr);
 console.log("Data successfully written to src/lap_data.ts!");
+
+console.log("Extracting 1996+ catching & overtaking episodes...");
+const overtakeData = extractOvertakeDataset(
+    rounds,
+    seasons,
+    sessions,
+    sessionEntries,
+    roundEntries,
+    teamDrivers,
+    comparisons.driversData,
+    laps,
+);
+
+const overtakeOutputStr = `/*!
+ * Generated from the jolpica-f1 CSV dataset (https://github.com/jolpica/jolpica-f1).
+ * Adapted via src/overtakeParser.ts and src/buildData.ts (1996+ non-teammate catching
+ * and overtaking survival episodes).
+ *
+ * License: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+ * https://creativecommons.org/licenses/by-nc-sa/4.0/
+ * Non-commercial use only. See THIRD_PARTY_NOTICES.md and jolpica-f1 TERMS.md for details.
+ */
+var overtakeCircuitsData: Record<CircuitId, OvertakeCircuitInfo> = ${JSON.stringify(overtakeData.circuits)};
+var overtakeDriversData: Record<DriverId, OvertakeDriverInfo> = ${JSON.stringify(overtakeData.drivers)};
+var overtakeRacesData: Record<RaceId, OvertakeRaceInfo> = ${JSON.stringify(overtakeData.races)};
+var overtakeEpisodesData: OvertakeEpisodeTuple[] = ${JSON.stringify(overtakeData.episodes)};
+`;
+
+const overtakeOutPath = path.join(__dirname, 'overtake_data.ts');
+fs.writeFileSync(overtakeOutPath, overtakeOutputStr);
+console.log(`Overtake data written to src/overtake_data.ts (${overtakeData.episodes.length} episodes)!`);
